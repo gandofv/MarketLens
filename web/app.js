@@ -54,6 +54,7 @@ const names = [
   "投资日记",
   "数据管理",
   "定投回测",
+  "异动调查",
 ];
 const labels = {
   QQQ: ["纳斯达克 100 ETF", "#2761df", "Q"],
@@ -399,7 +400,7 @@ function overview() {
  <div class="card brief">
  <div class="row"><h2>${icon(12)} 量价解读</h2>${btn("page", "相似行情  ›", "link", 3)}</div>
  <p>${facts(s)}</p><div id="ai"></div>
- <div class="row wrap"><small>统计描述不代表事件因果</small><div>${btn("note", "记一笔", "link", s)}${btn("ai", "本地 AI 解读", "link")}</div></div>
+ <div class="row wrap"><small>统计描述不代表事件因果</small><div>${btn("investigate", "调查异动", "link", s) + btn("note", "记一笔", "link", s)}${btn("ai", "本地 AI 解读", "link")}</div></div>
  </div>
  <div class="card alerts">
  <div class="row"><h2>异常提醒 <small>${alerts.length}</small></h2>${btn("page", "查看全部  ›", "link", 4)}</div>
@@ -463,7 +464,9 @@ function watchlist(alert) {
                 h.length
                   ? '<span class="tag down">' + h.join(" · ") + "</span>"
                   : "未触发",
-                btn("rule", "规则", "link", s),
+                btn("investigate", "调查", "link", s) +
+                  "　" +
+                  btn("rule", "规则", "link", s),
               ]
             : [
                 fmt(a.p, 3) + " " + esc(quotes[s].unit),
@@ -746,7 +749,7 @@ function backtest() {
 function render() {
   const scroll = $("nav").scrollLeft;
   const total = state.watch.filter((x) => hits(x).length).length;
-  $("nav").innerHTML = [0, 1, 2, 3, 7, 5, 6]
+  $("nav").innerHTML = [0, 1, 8, 2, 3, 7, 5, 6]
     .map((i) =>
       btn(
         "page",
@@ -759,6 +762,7 @@ function render() {
           "投资日记",
           "数据管理",
           "定投回测",
+          "调查",
         ][i],
         page === i ? "on" : "",
         i,
@@ -768,7 +772,7 @@ function render() {
   $("nav").innerHTML += btn(
     "more",
     '更多 <span aria-hidden="true">⌄</span>',
-    "more " + ([7, 5, 6].includes(page) ? "on" : ""),
+    "more " + ([3, 7, 5, 6].includes(page) ? "on" : ""),
   );
   $("nav").scrollLeft = scroll;
   $("footer").innerHTML =
@@ -829,6 +833,7 @@ function render() {
       "primary",
     ) +
     "</div>";
+  if (page === 8) $("header .muted").textContent = "Market Research Agent";
   $("#content").innerHTML = [
     overview,
     () => watchlist(false),
@@ -838,6 +843,7 @@ function render() {
     journal,
     dataView,
     backtest,
+    Research.view,
   ][page]();
   $("#source").innerHTML =
     "日线收盘价 · 不含分红再投资 · 绿涨红跌 · 数据可能延迟　" +
@@ -928,6 +934,7 @@ async function refresh() {
   busy = false;
   render();
   const triggered = state.watch.filter((s) => hits(s).length);
+  Research.refreshDone(triggered, bad);
   if (state.notifications && window.Notification?.permission === "granted") {
     for (const s of triggered) {
       const date = calc(s).date;
@@ -1142,11 +1149,16 @@ document.addEventListener("click", async (e) => {
   if (!b) return;
   const { action: t, arg: s } = b.dataset;
   switch (t) {
+    case "investigate":
+    case "openReport":
+    case "exportReport":
+      Research.handle(t, s);
+      break;
     case "more":
       modal(
         "更多功能",
         '<div class="menu">' +
-          [7, 5, 6]
+          [3, 7, 5, 6]
             .map((i) => btn("page", names[i] + icon(11), "alertline", i))
             .join("") +
           "</div>",
@@ -1319,6 +1331,7 @@ document.addEventListener("click", async (e) => {
 });
 document.addEventListener("change", (e) => {
   let { id, value } = e.target;
+  Research.settings(id, e.target.checked);
   if (["allocation", "first", "second"].includes(id)) {
     const [a, b, r] = state.pair;
     state.pair =

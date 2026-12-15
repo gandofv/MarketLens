@@ -6,6 +6,8 @@ import os
 import re
 import urllib.request
 import webbrowser
+from xml.etree.ElementTree import ParseError
+import research
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote
@@ -71,7 +73,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.headers.get('Host') != ADDRESS:
             return self.send_error(403)
-        static = {'/':('index.html','text/html'),'/style.css':('style.css','text/css'),
+        static = {'/research.js':('research.js','text/javascript'),'/':('index.html','text/html'),'/style.css':('style.css','text/css'),
                   '/app.js':('app.js','text/javascript'),'/data.js':('data.js','text/javascript')}
         if self.path in static:
             name, mime = static[self.path]
@@ -84,15 +86,23 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self):
-        if (self.path != '/explain' or self.headers.get('Host') != ADDRESS or
+        if (self.path not in ('/explain','/news','/rank') or self.headers.get('Host') != ADDRESS or
             self.headers.get('Origin') != 'http://'+ADDRESS or self.headers.get('X-MarketLens') != '1'):
             return self.send_error(403)
         try:
             size = int(self.headers.get('Content-Length','0'))
-            if not 0 < size <= 2500:
+            if not 0 < size <= 16000:
                 return self.send_error(400)
-            self.send_body(explain(self.rfile.read(size).decode()).encode(),'text/plain')
-        except (OSError, KeyError, ValueError):
+            body = self.rfile.read(size).decode()
+            if self.path == '/explain':
+                return self.send_body(explain(body).encode(),'text/plain')
+            data = json.loads(body)
+            if self.path == '/news':
+                result = research.news(data['symbol'], data['provider'], data['previous'], data['date'])
+            else:
+                result = research.rank(data['symbol'],data['titles'])
+            self.send_body(json.dumps(result).encode(),'application/json')
+        except (OSError, KeyError, ValueError, TypeError, AttributeError, ParseError, OverflowError):
             self.send_error(503)
 
 

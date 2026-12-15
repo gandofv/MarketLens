@@ -994,3 +994,55 @@ dialog {
     }
   }
 }
+.investigation {
+  overflow-wrap: anywhere;
+}
+.investigation h3 {
+  margin: 24px 0 8px;
+  font-size: 17px;
+}
+.investigation p,
+.investigation details {
+  line-height: 1.8;
+}
+.investigation summary {
+  cursor: pointer;
+  color: var(--v);
+  margin: 18px 0;
+}
+.investigation .metrics {
+  margin-bottom: 15px;
+}
+.research-controls label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  margin: 16px 18px 0 0;
+}
+.research-controls input {
+  margin: 0;
+  accent-color: var(--v);
+  width: 16px;
+  height: 16px;
+}
+.investigation .entry {
+  font-size: 14px;
+}
+.working:before {
+  content: "";
+  display: inline-block;
+  background: var(--v);
+  width: 8px;
+  height: 8px;
+  border-radius: 100%;
+  margin-right: 7px;
+}
+@media (min-width: 941px) and (max-width: 1120px) {
+  nav {
+    gap: 14px;
+  }
+  nav button {
+    font-size: 13px;
+  }
+}
