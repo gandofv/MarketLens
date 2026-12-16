@@ -42,8 +42,8 @@ const Research = (() => {
     if (page === 8) $("#content").innerHTML = view();
   };
   const keyOf = (s) => [s, calc(s).date, kind(quotes[s])].join("/");
-  function enqueue(s, auto = false) {
-    const key = keyOf(s);
+  function enqueue(s, auto = false, minute = null) {
+    const key = minute ? [s, minute.date, minute.phase].join("/") : keyOf(s);
     if (!auto) {
       page = 8;
       state.selected = s;
@@ -56,6 +56,16 @@ const Research = (() => {
     const a = calc(s),
       q = quotes[s],
       [one, two, w] = state.pair;
+    if (minute) {
+      a.change = minute.change;
+      a.date = minute.date;
+      a.z = null;
+      a.ratio = minute.burst;
+      a.draw = ret(
+        Math.max(...minute.rows.map((row) => row[1])),
+        last(minute.rows)[1],
+      );
+    }
     const weight =
       s === one
         ? w
@@ -66,13 +76,14 @@ const Research = (() => {
       key,
       s,
       date: a.date,
-      previous: a.rows.at(-2)[0],
-      source: kind(q),
+      previous: minute?.previousDate || a.rows.at(-2)[0],
+      cutoff: minute?.stamp,
+      source: minute ? "分时 · " + minute.phaseText : kind(q),
       change: a.change,
       z: a.z,
       ratio: a.ratio,
       draw: a.draw,
-      triggers: hits(s),
+      triggers: minute ? minute.triggers : hits(s),
       steps: [],
       comparisons: [],
       items: [],
@@ -96,7 +107,8 @@ const Research = (() => {
             " 个百分点。" +
             (s === one || s === two
               ? ""
-              : !state.imports[one] || !state.imports[two]
+              : Market.fundSource(one) === "模拟数据" ||
+                  Market.fundSource(two) === "模拟数据"
                 ? "含模拟持仓。"
                 : "持仓日期 " +
                   funds[one].date +
@@ -178,7 +190,7 @@ const Research = (() => {
       r.steps.push(name);
       repaint();
     }
-    step("计算收盘涨跌、量比与波动偏离");
+    step(r.cutoff ? "按报价时点计算盘中变化" : "计算收盘涨跌、量比与波动偏离");
     const cn = /\.(SS|SZ)$/.test(s) && q.unit === "CNY",
       us = q.unit === "USD" && !s.includes(".");
     const bench = cn
@@ -194,6 +206,21 @@ const Research = (() => {
     async function compare(code, label) {
       try {
         let d = cache[code];
+        if (r.cutoff) {
+          if (d?.csv) return null;
+          let m = Market.get(code);
+          if (!m || m.stamp < r.cutoff - 120) m = await api("/minute/" + code);
+          const bar = last(m.rows.filter((x) => x[3] <= r.cutoff));
+          if (
+            !bar ||
+            m.date !== date ||
+            m.unit !== q.unit ||
+            r.cutoff - bar[3] > 120
+          )
+            return null;
+          const change = ret(m.previous, bar[1]);
+          return { code, label, change, gap: r.change - change };
+        }
         const index = (x) => x?.rows.findIndex((row) => row[0] === date);
         if (live && (!d || d.demo || d.csv || index(d) < 1))
           d = await api("/quote/" + code);
@@ -213,7 +240,9 @@ const Research = (() => {
       }
     }
     if (bench) {
-      step("对齐 " + bench + " 的两个收盘日期");
+      step(
+        "对齐 " + bench + (r.cutoff ? " 的盘中报价时间" : " 的两个收盘日期"),
+      );
       const b = await compare(bench, "参考市场");
       if (b) r.comparisons.push(b);
       else r.issues.push(bench + " 缺少同口径、同日期行情。");
@@ -253,6 +282,7 @@ const Research = (() => {
             symbol: s,
             date,
             previous,
+            cutoff: r.cutoff,
           });
           r.items = clean([
             ...r.items,
@@ -365,7 +395,7 @@ const Research = (() => {
     return `<div class="card investigation"><div class="row wrap"><h2>${esc(r.s)}　${tag(r.change)}</h2><small>${esc(r.previous)} → ${esc(r.date)} · ${esc(r.source)}</small></div>
    <p class="muted">${esc(r.triggers.join(" · ") || "手动观察，未触发阈值")}</p>
    <div class="insight">${active ? '<b class="working">调查中</b>　' + esc(last(r.steps) || "准备数据") : esc(conclusion(r))}</div>
-   <div class="metrics">${metric("波动偏离", r.z == null ? "—" : fmt(r.z) + "σ") + metric("20 日量比", r.ratio == null ? "—" : fmt(r.ratio) + "×") + metric("近期回撤", pct(r.draw)) + metric("标题线索", r.items.length)}</div>
+   <div class="metrics">${metric("波动偏离", r.z == null ? "—" : fmt(r.z) + "σ") + metric(r.cutoff ? "5 分钟量比" : "20 日量比", r.ratio == null ? "—" : fmt(r.ratio) + "×") + metric(r.cutoff ? "分时回撤" : "近期回撤", pct(r.draw)) + metric("标题线索", r.items.length)}</div>
    ${
      r.comparisons.length
        ? table(
@@ -380,7 +410,7 @@ const Research = (() => {
    }
    ${!active ? "<h3>下一步核查</h3><p>" + esc(followup(r)) + "</p>" : ""}
    <h3>组合影响</h3><p>${esc(r.impact)}</p>
-   ${links ? "<h3>新闻证据</h3><small>按市场当地时间展示，限前收盘后至当日常规收盘。仅检索标题，未核实全文。" + (r.model ? "已用 Ollama 筛选。" : "按关键词分类。") + "</small>" + links : ""}
+   ${links ? "<h3>新闻证据</h3><small>按市场当地时间展示，限前收盘后至本次报价或日线收盘。仅检索标题，未核实全文。" + (r.model ? "已用 Ollama 筛选。" : "按关键词分类。") + "</small>" + links : ""}
    ${r.issues.length ? '<div class="muted">' + esc(r.issues.join(" ")) + "</div>" : ""}
    <details ${active ? "open" : ""}><summary>调查过程 · ${r.steps.length} 步</summary><ol>${r.steps.map((x) => "<li>" + esc(x) + "</li>").join("")}</ol></details>
    ${!active ? '<div class="row wrap"><small>' + esc(new Date(r.created).toLocaleString("zh-CN")) + (r.auto ? " · 自动" : " · 手动") + "</small>" + btn("exportReport", "导出报告", "link", r.key) + "</div>" : ""}</div>`;
@@ -391,8 +421,8 @@ const Research = (() => {
         ? running.r
         : archive.find((x) => x.key === focus) || running?.r || archive[0];
     return `<div class="stack">
-   <div class="card research-controls"><div class="row wrap"><h2>市场异动调查</h2><div class="tools"><select aria-label="调查标的" id="instrument">${opt(Object.keys(quotes), state.selected)}</select>${btn("investigate", "开始调查", "primary", state.selected)}</div></div>
-   <p class="muted">${online ? "先刷新行情，再调查公开新闻。模拟行情与手动导入仅做本地对比。" : "离线版提供量价、对照与组合分析。启动本机服务并刷新行情后可查新闻。"}</p>
+   <div class="card research-controls"><div class="row wrap"><h2>市场异动调查</h2><div class="tools"><select aria-label="调查标的" id="instrument">${opt(Object.keys(quotes), state.selected)}</select><span id="minuteInvest">${Market.investButton(state.selected)}</span>${btn("investigate", "调查日线", "primary", state.selected)}</div></div>
+   <p class="muted">${online ? "最新分时与日线分开调查。报价延迟超过两分钟时暂停盘中调查。模拟行情与手动导入仅做本地对比。" : "离线版提供量价、对照与组合分析。启动本机服务并刷新行情后可查新闻。"}</p>
    ${online ? '<div class="tools"><label><input type="checkbox" id="autoResearch" ' + (automatic ? "checked" : "") + '> 刷新后自动调查异常</label><label><input type="checkbox" id="modelResearch" ' + (model ? "checked" : "") + "> Ollama 筛选标题</label></div>" : ""}
    ${running ? btn("openReport", "查看进度 · " + esc(running.r.s) + "　排队 " + queue.length, "link", running.key) : ""}</div>
    <div class="grid">
@@ -401,6 +431,11 @@ const Research = (() => {
    ${archive.map((r) => btn("openReport", "<span>" + esc(r.s) + "　" + esc(r.date) + "<small> · " + esc(r.source) + "</small></span>" + tag(r.change), "alertline", r.key)).join("")}</div></div></div>`;
   }
   function handle(t, s) {
+    if (t === "intraday") {
+      const m = Market.context(s);
+      if (!m) return toast("当前报价已过期，等待下次刷新");
+      enqueue(s, false, m);
+    }
     if (t === "investigate") enqueue(s);
     if (t === "openReport") {
       focus = s;
@@ -416,7 +451,7 @@ const Research = (() => {
               r.s + " · " + r.previous + " → " + r.date + " · " + r.source,
               "单日 " +
                 pct(r.change) +
-                "　近期回撤 " +
+                (r.cutoff ? "　分时回撤 " : "　近期回撤 ") +
                 pct(r.draw) +
                 "　波动偏离 " +
                 (r.z == null ? "—" : fmt(r.z) + "σ") +
@@ -481,5 +516,13 @@ const Research = (() => {
         if (!bad.includes(s) && !quotes[s].demo && !quotes[s].csv)
           enqueue(s, true);
   }
-  return { view, handle, settings, refreshDone };
+  return {
+    view,
+    handle,
+    settings,
+    refreshDone,
+    onMinute(s, m) {
+      if (automatic) enqueue(s, true, m);
+    },
+  };
 })();

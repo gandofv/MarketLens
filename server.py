@@ -8,6 +8,8 @@ import urllib.request
 import webbrowser
 from xml.etree.ElementTree import ParseError
 import research
+import feeds
+from zipfile import BadZipFile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote
@@ -33,6 +35,14 @@ def normalize(doc, symbol, now=None):
             continue
         if price and math.isfinite(price) and price > 0:
             data[day.isoformat()] = [round(price, 6), volume or 0]
+    # Some feeds return null in the last daily bar before the next open.
+    # Fill only a matching completed session from regular-market metadata.
+    stamp, price = meta.get('regularMarketTime'), meta.get('regularMarketPrice')
+    if stamp and price and price > 0 and math.isfinite(price) and stamp <= now.timestamp():
+        day = dt.datetime.fromtimestamp(stamp,offset).date()
+        last_day = dt.datetime.fromtimestamp(result['timestamp'][-1],offset).date()
+        if day==last_day and (day<today or (day==today and now.timestamp()>=end+1200)):
+            data.setdefault(day.isoformat(),[round(price,6),meta.get('regularMarketVolume') or 0])
     if len(data) < 2:
         raise ValueError('insufficient data')
     return dict(name=meta.get('shortName') or symbol, unit=meta.get('currency',''),
@@ -62,6 +72,13 @@ def explain(facts):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def handle(self):
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionResetError):
+            # Navigating away while a feed is loading closes the browser socket.
+            pass
+
     def send_body(self, body, mime):
         self.send_response(200)
         self.send_header('Content-Type', mime+'; charset=utf-8')
@@ -73,11 +90,19 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.headers.get('Host') != ADDRESS:
             return self.send_error(403)
-        static = {'/research.js':('research.js','text/javascript'),'/':('index.html','text/html'),'/style.css':('style.css','text/css'),
+        static = {'/market.js':('market.js','text/javascript'),'/research.js':('research.js','text/javascript'),'/':('index.html','text/html'),'/style.css':('style.css','text/css'),
                   '/app.js':('app.js','text/javascript'),'/data.js':('data.js','text/javascript')}
         if self.path in static:
             name, mime = static[self.path]
             return self.send_body((ROOT/name).read_bytes(),mime)
+        match = re.fullmatch(r'/(minute|fund)/([A-Z0-9][A-Z0-9.\-]{0,17})',self.path)
+        if match:
+            feed = feeds.minutes if match[1]=='minute' else feeds.holdings
+            try:
+                data = json.dumps(feed(match[2]),allow_nan=False).encode()
+            except (OSError,ValueError,KeyError,IndexError,TypeError,AttributeError,BadZipFile,ParseError,OverflowError):
+                return self.send_error(502)
+            return self.send_body(data,'application/json')
         if self.path.startswith('/quote/') and re.fullmatch(r'[A-Z0-9.\-]{1,18}',self.path[7:]):
             try:
                 return self.send_body(json.dumps(fetch(self.path[7:])).encode(),'application/json')
@@ -98,7 +123,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_body(explain(body).encode(),'text/plain')
             data = json.loads(body)
             if self.path == '/news':
-                result = research.news(data['symbol'], data['provider'], data['previous'], data['date'])
+                result = research.news(data['symbol'], data['provider'], data['previous'], data['date'], data.get('cutoff'))
             else:
                 result = research.rank(data['symbol'],data['titles'])
             self.send_body(json.dumps(result).encode(),'application/json')

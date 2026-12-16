@@ -56,7 +56,7 @@ def candidates(symbol, provider, start, end):
             yield row.findtext('title'), row.findtext('link'), row.findtext('source'), stamp
 
 
-def news(symbol, provider, previous, date):
+def news(symbol, provider, previous, date, cutoff=None):
     if not re.fullmatch(r'[A-Z0-9][A-Z0-9.-]{0,17}',symbol) or provider not in ('yahoo','google'):
         raise ValueError('invalid query')
     cn = symbol.endswith(('.SS','.SZ'))
@@ -64,6 +64,11 @@ def news(symbol, provider, previous, date):
     def close(day):
         return dt.datetime.combine(dt.date.fromisoformat(day),dt.time(15 if cn else 16),zone)
     start,end = close(previous),close(date)
+    if cutoff is not None:
+        stop = dt.datetime.fromtimestamp(int(cutoff),zone)
+        if stop.date()!=end.date() or stop.timestamp()>dt.datetime.now(zone).timestamp()+60:
+            raise ValueError('invalid cutoff')
+        end = stop
     if not dt.timedelta(0) < end-start <= dt.timedelta(days=15):
         raise ValueError('invalid session')
     terms = [symbol.split('.')[0], ALIASES.get(symbol,symbol)]

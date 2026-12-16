@@ -55,10 +55,10 @@ with sync_playwright() as pw:
         assert s in p.inner_text('#content')
     p.evaluate('validateBackup(state)')
     if os.getenv('CHECK_SERVER'):
+        p.route('**/quote/**',lambda route:route.abort())
         p.goto('http://127.0.0.1:8765/')
         assert p.evaluate('online')
-        p.route('**/quote/**',lambda route:route.abort())
-        p.evaluate('refresh()')
+        p.wait_for_function('!busy')
         assert '更新失败' in p.inner_text('#toast')
         assert p.evaluate('quotes.QQQ.rows.length>400')
         p.unroute('**/quote/**')

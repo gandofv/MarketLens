@@ -19,7 +19,7 @@ try {
   Object.assign(state, JSON.parse(localStorage.getItem(key) || "{}"));
 } catch {}
 const quotes = { ...seed.quotes, ...state.custom },
-  funds = { ...seed.funds, ...state.imports };
+  funds = { ...seed.funds, ...state.official, ...state.imports };
 for (const f of Object.values(funds)) delete f.weights["-"];
 let page = 0,
   busy = false,
@@ -135,7 +135,7 @@ function badge(s) {
     '<span class="badge" style="background:' + color + '">' + c + "</span>"
   );
 }
-function id(s) {
+function id(s, minute = false) {
   return (
     '<div class="identity">' +
     badge(s) +
@@ -143,7 +143,7 @@ function id(s) {
     s.replace(".SS", "") +
     "<small>" +
     esc(labels[s]?.[0] || quotes[s]?.name || "") +
-    (quotes[s]?.demo ? " · 模拟" : "") +
+    (!minute && quotes[s]?.demo ? " · 模拟" : "") +
     "</small></div></div>"
   );
 }
@@ -229,6 +229,18 @@ function spark(a) {
   );
 }
 function watchRow(s, act = "select") {
+  const live = Market.reading(s);
+  if (live)
+    return btn(
+      act,
+      id(s, true) +
+        spark(live.px.length >= 2 ? live : { ...live, px: [live.p, live.p] }) +
+        "<div>" +
+        Market.watchPrice(s) +
+        "</div>",
+      "watch",
+      s,
+    );
   const a = calc(s);
   return btn(
     act,
@@ -247,24 +259,27 @@ function watchRow(s, act = "select") {
 }
 const metric = (k, v) => "<div><small>" + k + "</small><b>" + v + "</b></div>";
 function chartCard(s) {
-  let a = calc(s),
-    rows = a.rows.slice(-state.range),
+  const m = Market.current(s);
+  let a = m ? Market.reading(s) : calc(s),
+    rows = m ? a.rows : a.rows.slice(-state.range),
     px = rows.map((r) => r[1]);
-  const diff = a.p - a.px.at(-2),
+  const diff = a.p - (m ? a.previous : a.px.at(-2)),
     decimals = s.endsWith(".SS") ? 3 : 2;
   return `<div class="card hero">
     <div class="row wrap chart-head">
-    ${btn("search", id(s) + '<span class="chev">⌄</span>', "ticker")}
-    <div class="tabs">${[21, 63, 126, 252, 504].map((x, i) => btn("range", ["1 个月", "3 个月", "6 个月", "1 年", "2 年"][i], x === state.range ? "on" : "", x)).join("")}</div></div>
-    <div class="stats"><b class="price">${fmt(a.p, decimals)}</b><small>${esc(quotes[s].unit)}</small>
-    <span class="${tone(diff)}">${diff > 0 ? "+" : ""}${fmt(diff, decimals)}（${pct(a.change)}）</span><small>单日</small></div>
+    ${btn("search", id(s, !!m) + '<span class="chev">⌄</span>', "ticker")}
+    <div class="tabs">${Market.hasMinute(s) ? btn("range", "分时", m ? "on" : "", 0) : ""}${[21, 63, 126, 252, 504].map((x, i) => btn("range", ["1 个月", "3 个月", "6 个月", "1 年", "2 年"][i], !m && x === state.range ? "on" : "", x)).join("")}</div></div>
+    <div class="stats"><b class="price">${fmt(a.p, decimals)}</b><small>${esc(m ? m.unit : quotes[s].unit)}</small>
+    <span class="${tone(diff)}">${diff > 0 ? "+" : ""}${fmt(diff, decimals)}（${pct(a.change)}）</span><small>${m ? "较昨收" : "单日"}</small></div>
+    ${m || !Market.get(s) ? Market.bar(s) : '<div class="quote-status">' + Market.dailyLabel(s) + "</div>"}
     <div class="chart"></div>
-    <div class="metrics">${metric("区间涨跌", '<span class="' + tone(ret(px[0], a.p)) + '">' + pct(ret(px[0], a.p)) + "</span>") + metric("最高收盘", fmt(Math.max(...px), decimals)) + metric("最低收盘", fmt(Math.min(...px), decimals)) + metric("20 日量比", a.ratio ? fmt(a.ratio) + "×" : "—")}</div></div>`;
+    <div class="metrics">${metric("区间涨跌", '<span class="' + tone(ret(px[0], a.p)) + '">' + pct(ret(px[0], a.p)) + "</span>") + metric(m ? "分钟最高" : "最高收盘", fmt(Math.max(...px), decimals)) + metric(m ? "分钟最低" : "最低收盘", fmt(Math.min(...px), decimals)) + (m ? metric("昨收", fmt(m.previous, decimals)) : metric("20 日量比", a.ratio ? fmt(a.ratio) + "×" : "—"))}</div></div>`;
 }
 function drawChart() {
   const box = $(".chart");
   if (!box) return;
-  const rows = quotes[state.selected].rows.slice(-state.range),
+  const minute = Market.current(state.selected),
+    rows = minute?.rows || quotes[state.selected].rows.slice(-state.range),
     px = rows.map((r) => r[1]),
     w = box.clientWidth - 59,
     h = box.clientHeight - 76,
@@ -315,7 +330,7 @@ function drawChart() {
       '" y="' +
       (h + 63) +
       '">' +
-      rows[n][0].slice(rows.length > 252 ? 2 : 5) +
+      (minute ? rows[n][0] : rows[n][0].slice(rows.length > 252 ? 2 : 5)) +
       "</text>";
   }
   box.innerHTML =
@@ -332,7 +347,7 @@ function drawChart() {
     t.style.left = Math.max(0, Math.min(x + 10, w - 105)) + "px";
     t.innerHTML =
       rows[i][0] +
-      "<br>收盘 " +
+      (minute ? "<br>分钟价 " : "<br>收盘 ") +
       fmt(px[i], 3) +
       "<br>成交量 " +
       (rows[i][2] ? fmt(rows[i][2], 0) : "—");
@@ -361,7 +376,7 @@ function facts(s) {
     b = calc(bench);
   return (
     s +
-    " 在 " +
+    (quotes[s].demo ? "（模拟）在 " : " 在 ") +
     a.date +
     " 收盘较前一交易日变动 " +
     pct(a.change) +
@@ -398,12 +413,12 @@ function overview() {
  </div></div>
  <div class="grid lower">
  <div class="card brief">
- <div class="row"><h2>${icon(12)} 量价解读</h2>${btn("page", "相似行情  ›", "link", 3)}</div>
+ <div class="row"><h2>${icon(12)} 日线解读</h2>${btn("page", "相似行情  ›", "link", 3)}</div>
  <p>${facts(s)}</p><div id="ai"></div>
- <div class="row wrap"><small>统计描述不代表事件因果</small><div>${btn("investigate", "调查异动", "link", s) + btn("note", "记一笔", "link", s)}${btn("ai", "本地 AI 解读", "link")}</div></div>
+ <div id="headline">${Market.headlines()}</div><div class="row wrap"><small>统计描述不代表事件因果</small><div>${btn("investigate", "调查日线", "link", s) + btn("note", "记一笔", "link", s)}${btn("ai", "本地 AI 解读", "link")}</div></div>
  </div>
  <div class="card alerts">
- <div class="row"><h2>异常提醒 <small>${alerts.length}</small></h2>${btn("page", "查看全部  ›", "link", 4)}</div>
+ <div class="row"><h2>日线提醒 <small>${alerts.length}</small></h2>${btn("page", "查看全部  ›", "link", 4)}</div>
  ${
    alerts
      .slice(0, 3)
@@ -440,7 +455,7 @@ function watchlist(alert) {
     btn("add", icon(9) + " 添加自选", "primary") +
     "</div>" +
     (alert
-      ? '<p class="insight">按最新一根日线判断。任一规则达到阈值即触发，每次更新后重新计算。点击「规则」可为不同标的单独设置。仅本机版可在页面打开时启用桌面通知。</p>' +
+      ? '<p class="insight">盘中监控使用较昨收涨跌和近 5 分钟均量相对此前 20 分钟的倍数，沿用涨跌和量比阈值。延迟超过 2 分钟暂停触发。日线独立按已收盘数据判断。任一规则达到阈值即触发，每次更新后重新计算。点击「规则」可为不同标的单独设置。仅本机版可在页面打开时启用桌面通知。</p>' +
         (online
           ? btn(
               "notify",
@@ -451,13 +466,23 @@ function watchlist(alert) {
       : "") +
     table(
       alert
-        ? ["标的", "数据日期", "触发条件", "设置"]
-        : ["标的", "数据日期", "收盘", "单日", "量比", "近期回撤", "操作"],
+        ? ["标的", "盘中监控", "日线日期", "日线触发条件", "日线设置"]
+        : [
+            "标的",
+            "最新报价",
+            "日线日期",
+            "收盘",
+            "单日",
+            "量比",
+            "近期回撤",
+            "操作",
+          ],
       state.watch.map((s) => {
         const a = calc(s),
           h = hits(s);
         return [
           btn("select", id(s), "flat", s),
+          `<div data-minute="${s}">${Market.cell(s, alert)}</div>`,
           a.date,
           ...(alert
             ? [
@@ -512,7 +537,7 @@ function portfolio() {
     max = rows[0].total || 1;
   return `<div class="stack"><div class="card"><div class="row wrap"><h2>双 ETF 模拟组合</h2>${btn("hold", "导入持仓", "link")}</div>
  <div class="tools" style="margin:16px 0"><select id="first">${opt(all, a)}</select><b>${r}%</b><input style="flex:1;accent-color:#007aff" type="range" min="0" max="100" value="${r}" id="allocation"><b>${100 - r}%</b><select id="second">${opt(all, b)}</select></div>
- <small>${a} · ${funds[a].date}　${b} · ${funds[b].date}　权重按证券代码合并，未匹配部分保留为空缺。</small></div>
+ <small>${a} · ${Market.fundSource(a)} ${funds[a].date}　${b} · ${Market.fundSource(b)} ${funds[b].date}${Market.fundNotice()}　权重按证券代码合并，未匹配部分保留为空缺。</small></div>
  <div class="three">${tile("持仓重叠度", fmt(sum(rows.map((x) => x.common))) + "%") + tile("前十集中度", fmt(sum(rows.slice(0, 10).map((x) => x.total))) + "%") + tile("组合覆盖率", fmt(sum(rows.map((x) => x.total))) + "%")}</div>
  <div class="card"><div class="row wrap"><h2>底层证券敞口</h2><div>单只变动 <input id="shock" class="narrow" type="number" min="-100" max="1000" value="-20"> %</div></div>
  <p class="muted">假设其余证券价格与汇率不变。重叠度为两基金各相同证券较小权重之和，独立于配置比例。</p><div id="positions" style="max-height:510px;overflow:auto">${table(
@@ -647,9 +672,11 @@ function dataView() {
   return (
     '<div class="stack"><div class="card"><h2>行情与本地存储</h2><p class="insight">' +
     (online
-      ? "本机服务已连接。刷新会请求自选、当前标的、日记标的及 QQQ、SPY、510300.SS。仅页面打开时定时检查，后台标签可能延迟。"
+      ? "启动时自动更新日线、分钟报价和 SPY / XLK 持仓。新闻每 5 分钟检查一次。日线刷新会请求自选、当前标的、日记标的及 QQQ、SPY、510300.SS。仅页面打开时定时检查，后台标签可能延迟。"
       : "离线预览使用模拟数据。可导入 CSV 更新行情，联网拉取和本地模型需要运行源码包。") +
-    '</p><div class="tools" style="margin-top:16px">' +
+    "</p>" +
+    Market.settings() +
+    '<div class="tools" style="margin-top:16px">' +
     btn("csv", "导入日线 CSV", "primary") +
     btn("hold", "导入持仓 CSV", "") +
     btn("export", "导出本地备份", "") +
@@ -664,7 +691,7 @@ function dataView() {
               '" ' +
               (x === state.interval ? "selected" : "") +
               ">" +
-              (x ? "每 " + x + " 分钟" : "手动更新") +
+              (x ? "日线每 " + x + " 分钟" : "日线启动及收盘后更新") +
               "</option>",
           )
           .join("") +
@@ -686,7 +713,7 @@ function dataView() {
       ["ETF", "来源", "持仓日期", "证券数"],
       Object.entries(funds).map(([s, f]) => [
         s,
-        state.imports[s] ? "手动导入" : "模拟数据",
+        Market.fundSource(s),
         f.date,
         Object.keys(f.weights).length,
       ]),
@@ -813,9 +840,9 @@ function render() {
     dateText +
     '<span class="sep">·</span>' +
     (page === 2
-      ? state.pair.slice(0, 2).some((k) => !state.imports[k])
+      ? state.pair.slice(0, 2).some((k) => Market.fundSource(k) === "模拟数据")
         ? "含模拟持仓"
-        : "导入持仓"
+        : "发行方或导入持仓"
       : [0, 3, 7].includes(page)
         ? quotes[state.selected].demo
           ? "模拟行情"
@@ -846,8 +873,10 @@ function render() {
     Research.view,
   ][page]();
   $("#source").innerHTML =
-    "日线收盘价 · 不含分红再投资 · 绿涨红跌 · 数据可能延迟　" +
+    "分钟行情可能延迟 · 回测使用收盘价 · 不含分红再投资 · 绿涨红跌 · 数据可能延迟　" +
     btn("page", "查看数据来源", "link", 6);
+  if (page === 0 && Market.current(state.selected))
+    $("header .muted").textContent = "分钟行情 · Yahoo Finance";
   drawChart();
   save();
 }
@@ -895,12 +924,14 @@ function choose(s, add = false) {
   page = 0;
   $("dialog").close();
   render();
+  Market.pulse();
   window.scrollTo(0, 0);
 }
 async function request(s) {
   const r = await fetch("/quote/" + s);
   if (!r.ok) throw Error("行情不可用，请检查代码或稍后重试");
   const x = await r.json();
+  if (quotes[s]?.csv) return;
   if (quotes[s] && !quotes[s].demo && last(x.rows)[0] < calc(s).date)
     throw Error("日期过旧");
   quotes[s] = state.custom[s] = x;
@@ -933,8 +964,11 @@ async function refresh() {
   await Promise.all([worker(), worker(), worker()]);
   busy = false;
   render();
-  const triggered = state.watch.filter((s) => hits(s).length);
+  const triggered = state.watch.filter(
+    (s) => !quotes[s].demo && !bad.includes(s) && hits(s).length,
+  );
   Research.refreshDone(triggered, bad);
+  Market.afterDaily();
   if (state.notifications && window.Notification?.permission === "granted") {
     for (const s of triggered) {
       const date = calc(s).date;
@@ -959,7 +993,7 @@ async function refresh() {
   }
   toast(
     (bad.length ? "更新失败，保留旧数据 " + bad.join("、") : "检查完成") +
-      (triggered.length ? " · 异常 " + triggered.join("、") : ""),
+      (triggered.length ? " · 日线异常 " + triggered.join("、") : ""),
   );
 }
 function schedule() {
@@ -1149,6 +1183,7 @@ document.addEventListener("click", async (e) => {
   if (!b) return;
   const { action: t, arg: s } = b.dataset;
   switch (t) {
+    case "intraday":
     case "investigate":
     case "openReport":
     case "exportReport":
@@ -1174,7 +1209,8 @@ document.addEventListener("click", async (e) => {
       $("dialog").close();
       break;
     case "range":
-      state.range = +s;
+      Market.setMode(+s === 0);
+      if (+s) state.range = +s;
       render();
       break;
     case "window":
@@ -1204,6 +1240,7 @@ document.addEventListener("click", async (e) => {
       render();
       break;
     case "refresh":
+      Market.pulse(true);
       refresh();
       break;
     case "load":
@@ -1296,6 +1333,8 @@ document.addEventListener("click", async (e) => {
         async (f) => {
           check(f.file.size < 6000000);
           const x = JSON.parse(await f.file.text());
+          delete x.official;
+          delete x.minuteSent;
           validateBackup(x);
           x.notifications = false;
           x.sent = {};
@@ -1332,6 +1371,11 @@ document.addEventListener("click", async (e) => {
 document.addEventListener("change", (e) => {
   let { id, value } = e.target;
   Research.settings(id, e.target.checked);
+  if (id === "cadence") {
+    state.cadence = +value;
+    save();
+    Market.pulse(true);
+  }
   if (["allocation", "first", "second"].includes(id)) {
     const [a, b, r] = state.pair;
     state.pair =
@@ -1353,6 +1397,7 @@ document.addEventListener("change", (e) => {
   if (id === "instrument") {
     state.selected = value;
     render();
+    Market.pulse();
   }
   if (id === "interval") {
     state.interval = +value;
@@ -1384,3 +1429,4 @@ document.addEventListener("keydown", (e) => {
 });
 render();
 schedule();
+Market.start();
