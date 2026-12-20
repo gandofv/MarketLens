@@ -1109,3 +1109,76 @@ dialog {
     width: 18%;
   }
 }
+
+/* Briefing */
+@media (min-width: 941px) {
+  nav {
+    gap: clamp(13px, 2vw, 32px);
+  }
+}
+.digest {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.digest .row {
+  flex-wrap: wrap;
+}
+.digest .card {
+  display: grid;
+  gap: 18px;
+  align-content: start;
+}
+.digest .lead {
+  background: linear-gradient(115deg, #e2f2ff, #fff 74%);
+}
+.digest .lead h2 {
+  font-size: clamp(23px, 3vw, 35px);
+  letter-spacing: -0.03em;
+  line-height: 1.3;
+}
+.digest .lead .tabs {
+  background: #e9eef4;
+}
+.digest .strip {
+  display: flex;
+  gap: 4px;
+  height: 7px;
+  border-radius: 9px;
+  overflow: hidden;
+}
+.digest .columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 20px;
+}
+.digest small {
+  display: block;
+  color: #707074;
+  font-weight: 400;
+}
+.digest p {
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.digest .scroll {
+  min-width: 0;
+}
+.digest .briefActions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.digest .archive {
+  max-height: 300px;
+  overflow: auto;
+}
+@media (max-width: 620px) {
+  .digest .tabs button {
+    padding: 7px 10px;
+  }
+  .digest .card {
+    gap: 14px;
+  }
+}

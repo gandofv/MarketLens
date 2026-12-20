@@ -521,6 +521,7 @@ const Research = (() => {
     handle,
     settings,
     refreshDone,
+    reports: () => archive.slice(),
     onMinute(s, m) {
       if (automatic) enqueue(s, true, m);
     },

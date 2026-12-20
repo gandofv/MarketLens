@@ -1,0 +1,430 @@
+const Brief = (() => {
+  const storage = "marketlens-briefs",
+    modes = { week: "周报", current: "本周至今", day: "日报" },
+    benchmarks = ["QQQ", "SPY", "510300.SS"];
+  let mode = "week",
+    offset = 0,
+    book = [],
+    showing = null,
+    current,
+    pending = false,
+    status = "",
+    answer = null;
+  try {
+    const a = JSON.parse(localStorage.getItem(storage));
+    if (Array.isArray(a)) book = a;
+  } catch {}
+  const dateOf = (d) => d.toISOString().slice(0, 10);
+  const shift = (day, n) => dateOf(new Date(Date.parse(day) + 86400000 * n));
+  const monday = (day) => shift(day, -((new Date(day).getUTCDay() + 6) % 7));
+  const action = (arg, label, cls = "flat") => btn("brief", label, cls, arg);
+  function windowFor(day, kind, back, closed) {
+    if (kind === "day") return [day, day];
+    let start = monday(day);
+    if (kind === "current")
+      return [start, day > shift(start, 4) ? shift(start, 4) : day];
+    if (day < shift(start, 4) || (day === shift(start, 4) && !closed))
+      start = shift(start, -7);
+    start = shift(start, -7 * back);
+    return [start, shift(start, 4)];
+  }
+  function measure(rows, start, end, daily) {
+    const past = rows.filter((r) => r[0] < start),
+      base = last(past);
+    const points = rows.filter((r) => r[0] >= start && r[0] <= end);
+    if (!points.length || !base || base[0] < shift(start, -7)) return null;
+    const final = last(points);
+    let peak = base[1],
+      draw = 0;
+    for (const [, price] of points) {
+      peak = Math.max(peak, price);
+      draw = Math.min(draw, ret(peak, price));
+    }
+    const previous = daily
+      ? past.at(-2)
+      : last(past.filter((r) => r[0] < shift(start, -7)));
+    return {
+      from: base[0],
+      to: final[0],
+      price: final[1],
+      change: ret(base[1], final[1]),
+      draw,
+      prior:
+        previous && previous[0] >= shift(start, -14)
+          ? ret(previous[1], base[1])
+          : null,
+    };
+  }
+  function build() {
+    const symbols = [...new Set([...benchmarks, ...state.watch])];
+    const demo = symbols.every((s) => quotes[s].demo);
+    const now = new Date(),
+      ny = new Intl.DateTimeFormat("sv-SE", {
+        timeZone: "America/New_York",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      }).format(now);
+    const today = ny.slice(0, 10);
+    const dates = [
+      ...new Set(
+        symbols.flatMap((s) =>
+          quotes[s].demo !== true || demo
+            ? quotes[s].rows.map((r) => r[0])
+            : [],
+        ),
+      ),
+    ]
+      .filter((d) => d <= today)
+      .sort();
+    const day =
+      mode === "day" ? dates.at(-1 - offset) : demo ? last(dates) : today;
+    if (!day) return null;
+    const [start, end] = windowFor(
+      day,
+      mode,
+      offset,
+      demo || ny.slice(-5) >= "16:20",
+    );
+    const rows = [],
+      missing = [];
+    for (const s of symbols) {
+      const q = quotes[s],
+        value = measure(q.rows, start, end, mode === "day");
+      if (!value || (q.demo && !demo)) {
+        missing.push(s);
+        continue;
+      }
+      rows.push({
+        s,
+        ...value,
+        watch: state.watch.includes(s),
+        source: q.demo ? "模拟" : q.csv ? "CSV" : "Yahoo Finance",
+      });
+    }
+    rows.sort((a, b) => b.change - a.change);
+    const reports = Research.reports()
+      .filter(
+        (r) =>
+          rows.some(
+            (x) =>
+              x.s === r.s && x.source === "Yahoo Finance" && x.to >= r.date,
+          ) &&
+          r.date >= start &&
+          r.date <= end,
+      )
+      .map((r) => ({
+        s: r.s,
+        date: r.date,
+        key: r.key,
+        title: r.items[0]?.title || "暂无新闻标题",
+      }));
+    return {
+      mode,
+      start,
+      end,
+      rows,
+      missing,
+      reports,
+      demo,
+      day,
+      id: [mode, start, end, demo ? "demo" : "real"].join("-"),
+    };
+  }
+  function overviewText(r) {
+    const list = r.rows.filter((x) => x.watch),
+      up = list.filter((x) => x.change > 0).length,
+      down = list.filter((x) => x.change < 0).length;
+    return {
+      list,
+      up,
+      down,
+      flat: list.length - up - down,
+      title: list.length
+        ? "自选中，" +
+          up +
+          " 只上涨，" +
+          down +
+          " 只下跌" +
+          (list.length > up + down
+            ? "，" + (list.length - up - down) + " 只持平"
+            : "")
+        : "暂无可比较的自选行情",
+    };
+  }
+  const label = (r) =>
+    (r.demo ? "模拟 · " : "") +
+    modes[r.mode] +
+    " · " +
+    r.start +
+    (r.end === r.start ? "" : " 至 " + r.end);
+  const caveat =
+    "按本币收盘价计算，未计分红再投资。以区间前最后可用收盘为基准。日期提前可能是休市或数据缺失，请核对起止日。";
+  function markdown(r) {
+    return [
+      "# MarketLens · " + label(r),
+      overviewText(r).title,
+      caveat,
+      "| 标的 | 基准日 | 截止日 | 收盘 | 涨跌 | 最大回撤 | 来源 |",
+      "|---|---|---|---|---|---|---|",
+      ...r.rows.map(
+        (x) =>
+          "| " +
+          [
+            x.s,
+            x.from,
+            x.to,
+            x.price,
+            pct(x.change),
+            pct(x.draw),
+            x.source,
+          ].join(" | ") +
+          " |",
+      ),
+      "",
+      r.missing.length ? "未纳入 " + r.missing.join("、") : "",
+      ...r.reports.map((x) => x.date + " " + x.s + " · " + x.title),
+      r.ai
+        ? "本地 AI 草稿 · " + r.ai.summary + "（" + r.ai.refs.join("、") + "）"
+        : "",
+      r.note ? "复盘笔记 · " + r.note : "",
+    ].join("\n");
+  }
+  function view() {
+    const r = (current = showing || build());
+    if (!r)
+      return (
+        '<div class="card">没有更早的日线。' +
+        action("latest", "返回最新") +
+        "</div>"
+      );
+    const { list, up, down, flat, title } = overviewText(r);
+    const early = r.rows.filter(
+      (x) =>
+        x.to !== r.end || (r.mode === "week" && x.from !== shift(r.start, -3)),
+    );
+    const ai = showing
+      ? r.ai
+      : answer?.signature === JSON.stringify(r)
+        ? answer
+        : null;
+    const high = list[0],
+      low = last(list);
+    return `<div class="digest">
+  <div class="card lead"><div class="row"><div class="tabs">${Object.keys(modes)
+    .map((k) => action(k, modes[k], !showing && k === mode ? "on" : ""))
+    .join("")}</div>
+  <div>${showing ? action("latest", "退出归档", "link") : mode === "current" ? "" : action("prev", "上一期") + " " + (offset ? action("next", "下一期") : "")}</div></div>
+  <div><p class="muted">${showing ? "已归档 · " : ""}${esc(label(r))}</p><h2>${esc(title)}</h2></div>
+  ${
+    list.length
+      ? `<div class="strip" aria-hidden="true">${[
+          [up, "#139965"],
+          [flat, "#adb5bd"],
+          [down, "#df5056"],
+        ]
+          .filter((x) => x[0])
+          .map(
+            ([n, c]) =>
+              '<span style="flex:' + n + ";background:" + c + '"></span>',
+          )
+          .join("")}</div>
+  <div class="briefActions"><span>最高　${esc(high.s)} ${tag(high.change)}</span> ${list.length > 1 ? "<span>最低　" + esc(low.s) + " " + tag(low.change) + "</span>" : ""}</div>`
+      : ""
+  }
+  <div class="briefActions">${!showing && r.rows.length ? action("save", "保存复盘", "primary") : ""}${action("download", "导出 Markdown")}${showing ? action("delete", "删除归档") : ""}</div></div>
+  <div class="card"><h2>基准 ETF 与自选</h2>
+  ${
+    r.rows.length
+      ? table(
+          ["标的 / 来源", "收盘", "涨跌幅", "最大回撤", "基准日 → 截止日"],
+          r.rows.map((x) => [
+            "<b>" +
+              esc(x.s) +
+              "</b><small>" +
+              esc(x.source) +
+              (benchmarks.includes(x.s) ? " · 基准" : "") +
+              "</small>",
+            fmt(x.price, 3),
+            tag(x.change),
+            pct(x.draw),
+            esc(x.from + " → " + x.to),
+          ]),
+        )
+      : "该区间没有足够的收盘记录。"
+  }
+  <p class="muted">${caveat}${early.length ? "\n日期需核对 · " + esc(early.map((x) => x.s).join("、")) : ""}${r.missing.length ? "\n未纳入（缺少有效数据或混入模拟行情） · " + esc(r.missing.join("、")) : ""}</p></div>
+  <div class="columns"><div class="card"><div class="row"><h2>本地 AI 复盘</h2>${online && !showing && !pending && r.rows.length ? action("plan", "开始分析", "link") : ""}</div>
+  ${ai ? "<p>" + esc(ai.summary) + "</p><small>AI 草稿 · " + esc(ai.refs.join("、")) + " · " + esc(ai.trace.join(" → ")) + "</small>" : '<p class="muted">' + esc(showing ? "未保存 AI 解读" : pending ? status : online ? status || "按需调用 Ollama，按涨跌幅降序分析前 20 个标的。模型可查上期表现、回撤、调查标题和已保存的笔记。" : "启动本地服务并运行 Ollama 后可用。") + "</p>"}
+  ${r.note ? "<p>复盘笔记\n" + esc(r.note) + "</p>" : ""}</div>
+  <div class="card"><h2>同期调查线索</h2>${r.reports.map((x) => action("report:" + x.key, esc(x.date + " · " + x.s + "　" + x.title), "link")).join("") || '<p class="muted">本期没有已保存的调查。可从「调查」页发起异动分析。</p>'}</div></div>
+  <div class="card"><h2>复盘档案</h2><div class="archive">${book.map((x, i) => action("open:" + i, esc(label(x)) + "　›", "alertline")).join("") || "保存后可在此回看当时的数据和笔记。"}</div><small>仅保存在当前浏览器，最多保留 52 份。同一期再次保存会更新快照。</small></div></div>`;
+  }
+  async function run(r, ask) {
+    const rows = r.rows.slice(0, 20),
+      trace = [],
+      evidence = {};
+    const select = (field) =>
+      rows.map((x) => [x.s, x[field] == null ? null : pct(x[field])]);
+    const tools = {
+      history: () => select("prior"),
+      risk: () => select("draw"),
+      news: () =>
+        r.reports
+          .filter((x) => rows.some((y) => y.s === x.s))
+          .slice(0, 4)
+          .map((x) => [x.date, x.s, x.title.slice(0, 130)]),
+      memory: () =>
+        book
+          .filter(
+            (x) =>
+              x.demo === r.demo &&
+              x.end < r.start &&
+              x.note &&
+              x.rows.some((y) => rows.some((z) => z.s === y.s)),
+          )
+          .sort((a, b) => b.end.localeCompare(a.end))
+          .slice(0, 3)
+          .map((x) => [x.end, x.note.slice(0, 180)]),
+    };
+    const names = {
+      history: "上期表现",
+      risk: "区间回撤",
+      news: "调查标题",
+      memory: "历史笔记",
+    };
+    for (let step = 0; step < 5; step++) {
+      const available = Object.keys(tools).filter(
+        (t) => !Object.hasOwn(evidence, t),
+      );
+      const a = await ask({
+        goal: label(r) + " 复盘，分析区间涨跌与风险",
+        returns: rows.map((x) => [x.s, x.from, x.to, pct(x.change)]),
+        available,
+        evidence,
+      });
+      if (
+        a.tool === "finish" &&
+        typeof a.summary === "string" &&
+        a.summary.trim() &&
+        Array.isArray(a.refs) &&
+        a.refs.length &&
+        a.refs.every((s) => rows.some((x) => x.s === s))
+      )
+        return {
+          summary: a.summary.slice(0, 600),
+          refs: a.refs.slice(0, 20),
+          trace: [...trace, "生成复盘"],
+        };
+      if (!available.includes(a.tool)) throw Error("无效的工具或引用");
+      evidence[a.tool] = tools[a.tool]();
+      trace.push(names[a.tool]);
+      status = "已查询 · " + trace.join(" → ");
+      if (page === 9) render();
+    }
+    throw Error("已达到执行上限");
+  }
+  function persist(next) {
+    localStorage.setItem(storage, JSON.stringify(next));
+    book = next;
+  }
+  async function handle(s) {
+    const r = current;
+    if (s === "download") {
+      const a = document.createElement("a");
+      a.download = "MarketLens-" + r.id + ".md";
+      a.href = URL.createObjectURL(
+        new Blob([markdown(withAnswer(r))], {
+          type: "text/markdown;charset=utf-8",
+        }),
+      );
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      return;
+    }
+    if (s === "save") {
+      const old = book.find((x) => x.id === r.id);
+      return form(
+        "保存复盘",
+        '<label>可选笔记 · 本地 AI 可回顾此前的笔记<textarea name="note" maxlength="600">' +
+          esc(old?.note || "") +
+          "</textarea></label>",
+        ({ note }) => {
+          persist(
+            [
+              { ...withAnswer(r), note },
+              ...book.filter((x) => x.id !== r.id),
+            ].slice(0, 52),
+          );
+        },
+        old ? "更新本期快照" : "保存",
+      );
+    }
+    if (s === "delete") {
+      if (!confirm("删除这份简报和笔记？")) return;
+      try {
+        persist(book.filter((x) => x !== showing));
+      } catch {
+        return toast("无法更新本地存储");
+      }
+    }
+    if (s === "plan") {
+      if (pending) return;
+      pending = true;
+      status = "正在规划分析步骤…";
+      answer = null;
+      render();
+      try {
+        const result = await run(r, async (data) => {
+          const res = await fetch("/plan", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-MarketLens": "1",
+            },
+            body: JSON.stringify(data),
+            signal: AbortSignal.timeout(65000),
+          });
+          if (!res.ok) throw Error();
+          return res.json();
+        });
+        answer = { ...result, signature: JSON.stringify(r) };
+        status = "";
+      } catch {
+        status = "模型不可用或输出校验失败。请检查 Ollama，行情统计仍可使用。";
+      } finally {
+        pending = false;
+        if (page === 9) render();
+      }
+      return;
+    }
+    if (s.startsWith("report:")) {
+      if (!Research.reports().some((x) => x.key === s.slice(7)))
+        return toast("原调查已移出最近记录");
+      page = 8;
+      Research.handle("openReport", s.slice(7));
+      render();
+      window.scrollTo(0, 0);
+      return;
+    }
+    showing = s.startsWith("open:") ? book[+s.slice(5)] : null;
+    if (Object.hasOwn(modes, s)) {
+      mode = s;
+      offset = 0;
+    }
+    if (s === "prev") offset++;
+    if (s === "next") offset = Math.max(0, offset - 1);
+    if (s === "latest") offset = 0;
+    render();
+    window.scrollTo(0, 0);
+  }
+  function withAnswer(r) {
+    if (answer?.signature !== JSON.stringify(r)) return r;
+    const { summary, refs, trace } = answer;
+    return { ...r, ai: { summary, refs, trace } };
+  }
+  return { view, handle, measure, windowFor, run, build };
+})();

@@ -55,6 +55,7 @@ const names = [
   "数据管理",
   "定投回测",
   "异动调查",
+  "市场简报",
 ];
 const labels = {
   QQQ: ["纳斯达克 100 ETF", "#2761df", "Q"],
@@ -776,7 +777,7 @@ function backtest() {
 function render() {
   const scroll = $("nav").scrollLeft;
   const total = state.watch.filter((x) => hits(x).length).length;
-  $("nav").innerHTML = [0, 1, 8, 2, 3, 7, 5, 6]
+  $("nav").innerHTML = [0, 1, 8, 2, 9, 3, 7, 5, 6]
     .map((i) =>
       btn(
         "page",
@@ -790,6 +791,7 @@ function render() {
           "数据管理",
           "定投回测",
           "调查",
+          "简报",
         ][i],
         page === i ? "on" : "",
         i,
@@ -799,7 +801,7 @@ function render() {
   $("nav").innerHTML += btn(
     "more",
     '更多 <span aria-hidden="true">⌄</span>',
-    "more " + ([3, 7, 5, 6].includes(page) ? "on" : ""),
+    "more " + ([9, 3, 7, 5, 6].includes(page) ? "on" : ""),
   );
   $("nav").scrollLeft = scroll;
   $("footer").innerHTML =
@@ -860,6 +862,7 @@ function render() {
       "primary",
     ) +
     "</div>";
+  if (page === 9) $("header .muted").textContent = "自选与基准 · 收盘后复盘";
   if (page === 8) $("header .muted").textContent = "Market Research Agent";
   $("#content").innerHTML = [
     overview,
@@ -871,6 +874,7 @@ function render() {
     dataView,
     backtest,
     Research.view,
+    Brief.view,
   ][page]();
   $("#source").innerHTML =
     "分钟行情可能延迟 · 回测使用收盘价 · 不含分红再投资 · 绿涨红跌 · 数据可能延迟　" +
@@ -1183,6 +1187,9 @@ document.addEventListener("click", async (e) => {
   if (!b) return;
   const { action: t, arg: s } = b.dataset;
   switch (t) {
+    case "brief":
+      Brief.handle(s);
+      break;
     case "intraday":
     case "investigate":
     case "openReport":
@@ -1193,7 +1200,7 @@ document.addEventListener("click", async (e) => {
       modal(
         "更多功能",
         '<div class="menu">' +
-          [3, 7, 5, 6]
+          [9, 3, 7, 5, 6]
             .map((i) => btn("page", names[i] + icon(11), "alertline", i))
             .join("") +
           "</div>",

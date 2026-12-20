@@ -10,7 +10,7 @@ with sync_playwright() as pw:
     p.set_default_timeout(4000)
     p.goto((Path(__file__).resolve().parent.parent/'MarketLens.html').as_uri())
     def click(t,s=None):
-        if t=='page' and s in [3,5,6,7] and p.locator('nav .more').is_visible():
+        if t=='page' and s in [3,5,6,7,9] and p.locator('nav .more').is_visible():
             p.locator('nav .more').click()
             p.locator(f'dialog [data-arg="{s}"]').click()
             return
@@ -18,7 +18,7 @@ with sync_playwright() as pw:
     assert p.locator('.chart').bounding_box()['height']>200
     for width in (1360,390):
         p.set_viewport_size({'width':width,'height':840})
-        for i in range(9):
+        for i in range(10):
             click('page',i)
             assert p.evaluate('document.documentElement.scrollWidth<=innerWidth'),(width,i)
             assert p.locator('#content').inner_text()
