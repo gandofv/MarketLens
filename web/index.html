@@ -4,6 +4,53 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>MarketLens · 个人投资研究台</title>
+    <script>
+      // Apply the saved appearance before the first paint, including offline.
+      const appearance = (() => {
+        const key = "marketlens-appearance";
+        const media = matchMedia("(prefers-color-scheme: dark)");
+        const labels = {
+          system: "跟随系统",
+          light: "日间模式",
+          dark: "夜间模式",
+        };
+        let mode = "system";
+        function apply(value) {
+          mode = Object.hasOwn(labels, value) ? value : "system";
+          const night = mode === "system" ? media.matches : mode === "dark";
+          document.documentElement.dataset.theme = night ? "dark" : "light";
+          const control = document.querySelector("#appearance");
+          if (control) control.title = "外观 · " + labels[mode];
+          document.querySelectorAll("[data-action=theme]").forEach((el) => {
+            el.setAttribute("aria-pressed", String(el.dataset.arg === mode));
+          });
+        }
+        let initial;
+        try {
+          initial = localStorage.getItem(key);
+        } catch {}
+        apply(initial);
+        media.addEventListener("change", () => apply(mode));
+        window.addEventListener("storage", (e) => {
+          if (e.key === key || e.key === null) apply(e.newValue);
+        });
+        return {
+          labels,
+          get mode() {
+            return mode;
+          },
+          set(value) {
+            apply(value);
+            try {
+              localStorage.setItem(key, mode);
+            } catch {
+              return false;
+            }
+            return true;
+          },
+        };
+      })();
+    </script>
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
@@ -48,6 +95,7 @@
     <script src="market.js"></script>
     <script src="research.js"></script>
     <script src="brief.js"></script>
+    <script src="desk.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

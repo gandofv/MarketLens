@@ -55,7 +55,9 @@ const Brief = (() => {
           : null,
     };
   }
-  function build() {
+  function build(modeOverride, back) {
+    const period = modeOverride || mode,
+      distance = back ?? offset;
     const symbols = [...new Set([...benchmarks, ...state.watch])];
     const demo = symbols.every((s) => quotes[s].demo);
     const now = new Date(),
@@ -81,19 +83,19 @@ const Brief = (() => {
       .filter((d) => d <= today)
       .sort();
     const day =
-      mode === "day" ? dates.at(-1 - offset) : demo ? last(dates) : today;
+      period === "day" ? dates.at(-1 - distance) : demo ? last(dates) : today;
     if (!day) return null;
     const [start, end] = windowFor(
       day,
-      mode,
-      offset,
+      period,
+      distance,
       demo || ny.slice(-5) >= "16:20",
     );
     const rows = [],
       missing = [];
     for (const s of symbols) {
       const q = quotes[s],
-        value = measure(q.rows, start, end, mode === "day");
+        value = measure(q.rows, start, end, period === "day");
       if (!value || (q.demo && !demo)) {
         missing.push(s);
         continue;
@@ -123,7 +125,7 @@ const Brief = (() => {
         title: r.items[0]?.title || "暂无新闻标题",
       }));
     return {
-      mode,
+      mode: period,
       start,
       end,
       rows,
@@ -131,7 +133,7 @@ const Brief = (() => {
       reports,
       demo,
       day,
-      id: [mode, start, end, demo ? "demo" : "real"].join("-"),
+      id: [period, start, end, demo ? "demo" : "real"].join("-"),
     };
   }
   function overviewText(r) {
@@ -163,10 +165,74 @@ const Brief = (() => {
     (r.end === r.start ? "" : " 至 " + r.end);
   const caveat =
     "按本币收盘价计算，未计分红再投资。以区间前最后可用收盘为基准。日期提前可能是休市或数据缺失，请核对起止日。";
+  function summary() {
+    const r = build("day", 0);
+    if (!r) return "暂无日线";
+    const saved = book.find(
+      (x) =>
+        x.mode === "day" &&
+        x.ai &&
+        x.end === r.end &&
+        x.demo === r.demo &&
+        JSON.stringify(x.rows) === JSON.stringify(r.rows),
+    );
+    return (
+      (r.demo ? "模拟 · " : "") +
+      r.end +
+      " · " +
+      (saved
+        ? "已存 AI 摘要 · " + saved.ai.summary.slice(0, 75)
+        : overviewText(r).title)
+    );
+  }
+  function review(r) {
+    if (!r.rows.length) return [];
+    const lines = [],
+      list = r.rows.filter((x) => x.watch);
+    const q = r.rows.find((x) => x.s === "QQQ"),
+      sp = r.rows.find((x) => x.s === "SPY");
+    if (
+      q &&
+      sp &&
+      q.from === sp.from &&
+      q.to === sp.to &&
+      q.source === sp.source
+    )
+      lines.push(
+        "同期比较 · QQQ 相对 SPY " + fmt(q.change - sp.change) + " 个百分点。",
+      );
+    if (list.length) {
+      const worst = list.reduce((a, b) => (a.draw <= b.draw ? a : b));
+      lines.push(
+        "风险观察 · " +
+          (worst.draw < 0
+            ? worst.s + " 的区间最大回撤最深，为 " + pct(worst.draw) + "。"
+            : "有效自选未出现收盘回撤。"),
+      );
+      const flip = list.filter(
+        (x) => x.prior != null && x.prior * x.change < 0,
+      );
+      if (flip.length)
+        lines.push(
+          "涨跌方向反转 · " +
+            flip
+              .slice(0, 4)
+              .map((x) => x.s + " " + pct(x.prior) + " → " + pct(x.change))
+              .join("，") +
+            "。",
+        );
+      if (worst.draw < 0)
+        lines.push(
+          "下期跟踪 · 核对 " + worst.s + " 是否收复区间高点，并对照同期调查。",
+        );
+    }
+    return lines;
+  }
   function markdown(r) {
     return [
       "# MarketLens · " + label(r),
       overviewText(r).title,
+      ...review(r),
       caveat,
       "| 标的 | 基准日 | 截止日 | 收盘 | 涨跌 | 最大回撤 | 来源 |",
       "|---|---|---|---|---|---|---|",
@@ -236,11 +302,19 @@ const Brief = (() => {
       : ""
   }
   <div class="briefActions">${!showing && r.rows.length ? action("save", "保存复盘", "primary") : ""}${action("download", "导出 Markdown")}${showing ? action("delete", "删除归档") : ""}</div></div>
+  ${r.rows.length ? '<div class="card"><div class="row"><h2>本期观察</h2>' + (online ? action("memo", "存入研究记忆", "link") : "") + "</div><p>" + esc(review(r).join("\n")) + "</p><small>按现有收盘数据计算，反转对比上一交易日或上一周。本周至今与上周完整区间比较。</small></div>" : ""}
   <div class="card"><h2>基准 ETF 与自选</h2>
   ${
     r.rows.length
       ? table(
-          ["标的 / 来源", "收盘", "涨跌幅", "最大回撤", "基准日 → 截止日"],
+          [
+            "标的 / 来源",
+            "收盘",
+            "涨跌幅",
+            "上期",
+            "最大回撤",
+            "基准日 → 截止日",
+          ],
           r.rows.map((x) => [
             "<b>" +
               esc(x.s) +
@@ -250,6 +324,7 @@ const Brief = (() => {
               "</small>",
             fmt(x.price, 3),
             tag(x.change),
+            x.prior == null ? "—" : tag(x.prior),
             pct(x.draw),
             esc(x.from + " → " + x.to),
           ]),
@@ -278,17 +353,26 @@ const Brief = (() => {
           .slice(0, 4)
           .map((x) => [x.date, x.s, x.title.slice(0, 130)]),
       memory: () =>
-        book
-          .filter(
-            (x) =>
-              x.demo === r.demo &&
-              x.end < r.start &&
-              x.note &&
-              x.rows.some((y) => rows.some((z) => z.s === y.s)),
-          )
-          .sort((a, b) => b.end.localeCompare(a.end))
-          .slice(0, 3)
-          .map((x) => [x.end, x.note.slice(0, 180)]),
+        !Desk.enabled()
+          ? []
+          : [
+              ...Desk.recall(
+                rows.map((x) => x.s),
+                shift(r.start, -1),
+                r.demo,
+              ).map((n) => [n.day, n.symbol + " " + n.note.slice(0, 180)]),
+              ...book
+                .filter(
+                  (x) =>
+                    x.demo === r.demo &&
+                    x.end < r.start &&
+                    x.note &&
+                    x.rows.some((y) => rows.some((z) => z.s === y.s)),
+                )
+                .sort((a, b) => b.end.localeCompare(a.end))
+                .slice(0, 3)
+                .map((x) => [x.end, x.note.slice(0, 180)]),
+            ].slice(0, 3),
     };
     const names = {
       history: "上期表现",
@@ -333,6 +417,13 @@ const Brief = (() => {
   }
   async function handle(s) {
     const r = current;
+    if (s === "memo")
+      return Desk.editor({
+        symbol: r.rows.find((x) => x.s === state.selected)?.s || r.rows[0].s,
+        day: r.end,
+        demo: r.demo,
+        note: r.note || review(r).join("\n"),
+      });
     if (s === "download") {
       const a = document.createElement("a");
       a.download = "MarketLens-" + r.id + ".md";
@@ -426,5 +517,5 @@ const Brief = (() => {
     const { summary, refs, trace } = answer;
     return { ...r, ai: { summary, refs, trace } };
   }
-  return { view, handle, measure, windowFor, run, build };
+  return { summary, view, handle, measure, windowFor, run, build };
 })();

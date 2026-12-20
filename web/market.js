@@ -157,12 +157,32 @@ const Market = (() => {
   async function read(s) {
     if (pending.has(s)) return pending.get(s);
     const started = clock();
+    Desk.attempt(s, started);
     const task = load("/minute/" + s)
       .then((m) => {
         if (quotes[s]?.csv) return;
-        if (!m.rows.length || m.stamp < (get(s)?.stamp || 0))
+        if (
+          !Array.isArray(m.rows) ||
+          !m.rows.length ||
+          !Number.isFinite(m.previous) ||
+          m.previous <= 0 ||
+          !Number.isFinite(m.stamp) ||
+          !Number.isFinite(m.checked) ||
+          m.stamp > clock() + 90 ||
+          !Object.hasOwn(phases, m.phase) ||
+          m.rows.some(
+            (row, i) =>
+              !Number.isFinite(row[1]) ||
+              row[1] <= 0 ||
+              !Number.isFinite(row[3]) ||
+              (i && row[3] <= m.rows[i - 1][3]),
+          ) ||
+          m.stamp < (get(s)?.stamp || 0)
+        )
           throw Error("old");
+        time(m);
         snapshots.set(s, m);
+        Desk.success(s, clock());
         failed.delete(s);
         due.set(
           s,
@@ -249,6 +269,7 @@ const Market = (() => {
   }
   function paint() {
     if (page === 0) {
+      Desk.paint();
       const s = state.selected,
         hero = $(".hero");
       if (hero && (!hero.matches(":hover") || !$(".tip:not([hidden])"))) {
@@ -474,6 +495,26 @@ const Market = (() => {
   }
   return {
     get,
+    health(s) {
+      const m = get(s);
+      const label = quotes[s].csv
+        ? "CSV"
+        : !online
+          ? "离线"
+          : failed.has(s)
+            ? "更新失败"
+            : !m
+              ? "等待分时"
+              : stale(s, m)
+                ? "报价陈旧"
+                : phases[m.phase];
+      return {
+        label,
+        due: due.get(s),
+        pending: pending.has(s),
+        warn: failed.has(s) || !!(m && stale(s, m)),
+      };
+    },
     current,
     dailyLabel,
     reading,

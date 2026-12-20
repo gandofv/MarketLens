@@ -400,7 +400,7 @@ function facts(s) {
 function overview() {
   const s = state.selected,
     alerts = state.watch.filter((x) => hits(x).length);
-  return `<div class="grid">
+  return `<div id="desk">${Desk.home()}</div><div class="grid">
  ${chartCard(s)}
  <div class="card favorites">
  <div class="row listhead"><h2>我的自选</h2>${btn("add", icon(9) + '<span class="sr">添加自选</span>', "plus")}</div>
@@ -805,6 +805,12 @@ function render() {
   );
   $("nav").scrollLeft = scroll;
   $("footer").innerHTML =
+    `<button id="appearance" class="action" data-action="appearance" aria-label="切换外观" aria-haspopup="dialog" title="外观 · ${appearance.labels[appearance.mode]}">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+        <path class="moon" d="M20.8 14.1A9 9 0 0 1 9.9 3.2a9 9 0 1 0 10.9 10.9Z"/>
+        <g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g>
+      </svg>
+    </button>` +
     btn("search", icon(7) + '<span class="sr">搜索标的</span>', "action") +
     btn(
       "page",
@@ -932,16 +938,30 @@ function choose(s, add = false) {
   window.scrollTo(0, 0);
 }
 async function request(s) {
-  const r = await fetch("/quote/" + s);
+  const r = await fetch("/quote/" + s, { signal: AbortSignal.timeout(22000) });
   if (!r.ok) throw Error("行情不可用，请检查代码或稍后重试");
   const x = await r.json();
+  if (
+    !Array.isArray(x.rows) ||
+    x.rows.length < 2 ||
+    x.rows.some(
+      ([d, p], i) =>
+        !/^\d{4}-\d{2}-\d{2}$/.test(d) ||
+        !Number.isFinite(p) ||
+        p <= 0 ||
+        (i && d <= x.rows[i - 1][0]),
+    )
+  )
+    throw Error("日线格式异常");
   if (quotes[s]?.csv) return;
   if (quotes[s] && !quotes[s].demo && last(x.rows)[0] < calc(s).date)
     throw Error("日期过旧");
   quotes[s] = state.custom[s] = x;
 }
-async function refresh() {
+let retryDaily;
+async function refresh(retry = false) {
   if (!online || busy) return;
+  clearTimeout(retryDaily);
   busy = true;
   render();
   const bad = [],
@@ -960,13 +980,16 @@ async function refresh() {
       let s = queue.shift();
       try {
         await request(s);
+        Desk.daily(s, true);
       } catch {
+        Desk.daily(s, false);
         bad.push(s);
       }
     }
   }
   await Promise.all([worker(), worker(), worker()]);
   busy = false;
+  if (bad.length && !retry) retryDaily = setTimeout(() => refresh(true), 60000);
   render();
   const triggered = state.watch.filter(
     (s) => !quotes[s].demo && !bad.includes(s) && hits(s).length,
@@ -1187,6 +1210,27 @@ document.addEventListener("click", async (e) => {
   if (!b) return;
   const { action: t, arg: s } = b.dataset;
   switch (t) {
+    case "appearance":
+      modal(
+        "外观",
+        '<div class="looks">' +
+          ["light", "dark", "system"]
+            .map(
+              (mode) =>
+                `<button data-action="theme" data-arg="${mode}" aria-pressed="${appearance.mode === mode}"><span class="sample" aria-hidden="true"></span>${appearance.labels[mode]}</button>`,
+            )
+            .join("") +
+          "</div><small>跟随系统会自动适应设备的浅色或深色外观。</small>",
+      );
+      break;
+    case "theme":
+      if (!appearance.set(s)) toast("当前浏览器无法保存外观偏好，本次已生效");
+      $("dialog").close();
+      $("#appearance").focus();
+      break;
+    case "desk":
+      Desk.handle(s);
+      break;
     case "brief":
       Brief.handle(s);
       break;
@@ -1437,3 +1481,4 @@ document.addEventListener("keydown", (e) => {
 render();
 schedule();
 Market.start();
+Desk.start();

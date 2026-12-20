@@ -126,10 +126,12 @@ const Research = (() => {
     running = queue.shift();
     const { r, key } = running;
     try {
+      r.timing = [];
       await investigate(running);
     } catch {
       r.issues.push("任务未完成，保留已取得的结果。");
     }
+    if (r.timing.length) last(r.timing).ms = Date.now() - last(r.timing).start;
     r.created = new Date().toISOString();
     archive = [r, ...archive.filter((x) => x.key !== key)].slice(0, 30);
     running = null;
@@ -187,6 +189,9 @@ const Research = (() => {
   async function investigate({ r, q, cache }) {
     const { s, date, previous } = r;
     function step(name) {
+      if (r.timing.length)
+        last(r.timing).ms = Date.now() - last(r.timing).start;
+      r.timing.push({ start: Date.now() });
       r.steps.push(name);
       repaint();
     }
@@ -409,10 +414,11 @@ const Research = (() => {
        : ""
    }
    ${!active ? "<h3>下一步核查</h3><p>" + esc(followup(r)) + "</p>" : ""}
+   ${active ? "" : Desk.panel(r)}
    <h3>组合影响</h3><p>${esc(r.impact)}</p>
    ${links ? "<h3>新闻证据</h3><small>按市场当地时间展示，限前收盘后至本次报价或日线收盘。仅检索标题，未核实全文。" + (r.model ? "已用 Ollama 筛选。" : "按关键词分类。") + "</small>" + links : ""}
    ${r.issues.length ? '<div class="muted">' + esc(r.issues.join(" ")) + "</div>" : ""}
-   <details ${active ? "open" : ""}><summary>调查过程 · ${r.steps.length} 步</summary><ol>${r.steps.map((x) => "<li>" + esc(x) + "</li>").join("")}</ol></details>
+   <details ${active ? "open" : ""}><summary>调查过程 · ${r.steps.length} 步</summary><ol>${r.steps.map((x, i) => "<li>" + esc(x) + (r.timing?.[i] ? " · " + (r.timing[i].ms == null ? "执行中" : fmt(r.timing[i].ms / 1000, 1) + " 秒") : "") + "</li>").join("")}</ol></details>
    ${!active ? '<div class="row wrap"><small>' + esc(new Date(r.created).toLocaleString("zh-CN")) + (r.auto ? " · 自动" : " · 手动") + "</small>" + btn("exportReport", "导出报告", "link", r.key) + "</div>" : ""}</div>`;
   }
   function view() {

@@ -9,7 +9,7 @@ with sync_playwright() as pw:
     errors=[]
     p.on('pageerror',lambda error:errors.append(str(error)))
     p.set_default_timeout(5000)
-    p.goto('http://127.0.0.1:8765')
+    # Install fixtures before the first navigation to avoid live feed requests.
     calls=[]
     def handle(route):
         source=route.request.post_data_json['provider']
