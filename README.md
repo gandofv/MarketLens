@@ -1,4 +1,6 @@
-# MarketLens · 个人投资研究台
+# MarketLens — Your Personal AI Financial Research Analyst.
+
+你的私人 AI 金融研究分析师。
 
 本地单用户股票与 ETF 监控工具。Python 3.10+ 标准库和原生 JavaScript，浏览器内完成计算。运行无需 npm、数据库和 API 密钥。
 
