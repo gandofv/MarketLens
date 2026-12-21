@@ -411,10 +411,30 @@ const Brief = (() => {
     }
     throw Error("已达到执行上限");
   }
-  function persist(next) {
-    localStorage.setItem(storage, JSON.stringify(next));
-    book = next;
+  function readBook() {
+    const rows = JSON.parse(localStorage.getItem(storage) ?? "[]");
+    if (!Array.isArray(rows)) throw Error("归档格式异常，已停止写入");
+    return rows;
   }
+  // Serialize read/merge/write across tabs, including deletes.
+  function editBook(change) {
+    const commit = () => {
+      const next = change(readBook());
+      localStorage.setItem(storage, JSON.stringify(next));
+      book = next;
+    };
+    return navigator.locks ? navigator.locks.request(storage, commit) : commit();
+  }
+  function download(snapshot) {
+    const a = document.createElement("a");
+    a.download = "MarketLens-" + snapshot.id + ".md";
+    a.href = URL.createObjectURL(new Blob([markdown(snapshot)], {
+      type: "text/markdown;charset=utf-8",
+    }));
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   async function handle(s) {
     const r = current;
     if (s === "memo")
@@ -424,42 +444,53 @@ const Brief = (() => {
         demo: r.demo,
         note: r.note || review(r).join("\n"),
       });
-    if (s === "download") {
-      const a = document.createElement("a");
-      a.download = "MarketLens-" + r.id + ".md";
-      a.href = URL.createObjectURL(
-        new Blob([markdown(withAnswer(r))], {
-          type: "text/markdown;charset=utf-8",
-        }),
-      );
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-      return;
-    }
+    if (s === "download") return download(withAnswer(r));
     if (s === "save") {
-      const old = book.find((x) => x.id === r.id);
-      return form(
+      let rows;
+      try {
+        rows = readBook();
+      } catch {
+        return toast("无法读取归档，已停止写入");
+      }
+      const old = rows.find((x) => x.id === r.id);
+      const victim = !old && rows.length >= 52 ? last(rows) : null;
+      const warning = victim
+        ? '<p class="down">归档已满。将移除 ' + esc(label(victim)) +
+          (victim.note ? "（含笔记）" : "（无笔记）") +
+          '。<a href="#" id="exportOld">先导出该期 Markdown</a></p>' +
+          '<label><input type="checkbox" required> 确认移除该期并保存</label>'
+        : "";
+      form(
         "保存复盘",
-        '<label>可选笔记 · 本地 AI 可回顾此前的笔记<textarea name="note" maxlength="600">' +
-          esc(old?.note || "") +
-          "</textarea></label>",
-        ({ note }) => {
-          persist(
-            [
-              { ...withAnswer(r), note },
-              ...book.filter((x) => x.id !== r.id),
-            ].slice(0, 52),
-          );
-        },
+        warning + '<label>可选笔记 · 本地 AI 可回顾此前的笔记<textarea name="note" maxlength="600">' +
+          esc(old?.note || "") + "</textarea></label>",
+        ({ note }) => editBook((latest) => {
+          const entry = latest.find((x) => x.id === r.id);
+          const drop = !entry && latest.length >= 52 ? last(latest) : null;
+          if (!same(entry, old) || !same(drop, victim))
+            throw Error("其他标签页已更改归档。请复制当前草稿，关闭后重新打开保存窗口核对。");
+          return [{ ...withAnswer(r), note },
+            ...latest.filter((x) => x.id !== r.id && x !== drop)];
+        }),
         old ? "更新本期快照" : "保存",
       );
+      if (victim) $("#exportOld").onclick = (event) => {
+        event.preventDefault();
+        download(victim);
+      };
+      return;
     }
     if (s === "delete") {
+      const target = showing;
       if (!confirm("删除这份简报和笔记？")) return;
       try {
-        persist(book.filter((x) => x !== showing));
-      } catch {
-        return toast("无法更新本地存储");
+        await editBook((latest) => {
+          if (!same(latest.find((x) => x.id === target.id), target))
+            throw Error("归档已变更，请刷新后核对");
+          return latest.filter((x) => x.id !== target.id);
+        });
+      } catch (error) {
+        return toast(error.message);
       }
     }
     if (s === "plan") {

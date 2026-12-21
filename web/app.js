@@ -774,7 +774,19 @@ function backtest() {
   );
 }
 
+function rememberFocus() {
+  const el = document.activeElement;
+  const group = [".hero", ".stocks", "#minuteInvest"].find((g) => el?.closest(g));
+  return () => {
+    if (!group || el.isConnected || document.activeElement !== document.body) return;
+    const match = [...document.querySelectorAll(group + " button[data-action]")].find(
+      (b) => b.dataset.action === el.dataset.action && b.dataset.arg === el.dataset.arg,
+    );
+    match?.focus({ preventScroll: true });
+  };
+}
 function render() {
+  const restore = rememberFocus();
   const scroll = $("nav").scrollLeft;
   const total = state.watch.filter((x) => hits(x).length).length;
   $("nav").innerHTML = [0, 1, 8, 2, 9, 3, 7, 5, 6]
@@ -888,6 +900,7 @@ function render() {
   if (page === 0 && Market.current(state.selected))
     $("header .muted").textContent = "分钟行情 · Yahoo Finance";
   drawChart();
+  restore();
   save();
 }
 function modal(title, html) {
@@ -959,7 +972,7 @@ async function request(s) {
   quotes[s] = state.custom[s] = x;
 }
 let retryDaily;
-async function refresh(retry = false) {
+async function refresh(retry = null) {
   if (!online || busy) return;
   clearTimeout(retryDaily);
   busy = true;
@@ -974,7 +987,7 @@ async function refresh(retry = false) {
         ...state.watch,
         ...state.notes.map((x) => x.s),
       ]),
-    ].filter((s) => !quotes[s].csv);
+    ].filter((s) => !quotes[s].csv && (!retry || retry.includes(s)));
   async function worker() {
     while (queue.length) {
       let s = queue.shift();
@@ -989,10 +1002,10 @@ async function refresh(retry = false) {
   }
   await Promise.all([worker(), worker(), worker()]);
   busy = false;
-  if (bad.length && !retry) retryDaily = setTimeout(() => refresh(true), 60000);
+  if (bad.length && !retry) retryDaily = setTimeout(() => refresh(bad), 60000);
   render();
   const triggered = state.watch.filter(
-    (s) => !quotes[s].demo && !bad.includes(s) && hits(s).length,
+    (s) => (!retry || retry.includes(s)) && !quotes[s].demo && !bad.includes(s) && hits(s).length,
   );
   Research.refreshDone(triggered, bad);
   Market.afterDaily();

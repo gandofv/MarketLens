@@ -1,0 +1,99 @@
+// Run with node --test test_regression.cjs. No network or installed packages.
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+
+function tab(disk = new Map()) {
+  const noop = () => {};
+  const ctx = vm.createContext({
+    localStorage: {getItem:k=>disk.get(k), setItem:(k,v)=>disk.set(k,v)},
+    location:{origin:"http://127.0.0.1:8765"},
+    document:{addEventListener:noop, querySelector:()=>({})},
+    window:{addEventListener:noop,scrollTo:noop},
+    navigator:{locks:{request:(_,cb)=>Promise.resolve().then(cb)}},
+    AbortController, AbortSignal, setTimeout, clearTimeout, console,
+  });
+  const run = code => vm.runInContext(code, ctx);
+  for (const name of ["data","market","research","brief","app"]) {
+    const js = fs.readFileSync(__dirname+"/web/"+name+".js","utf8");
+    run(name === "app" ? js.slice(0,js.lastIndexOf("\nrender();")) : js);
+  }
+  run(`render = toast = () => {};
+    form = (title,body,submit) => { globalThis.body=body; globalThis.submit=submit };
+    async function open(mode) {
+      await Brief.handle(mode); Brief.view(); await Brief.handle("save");
+    }`);
+  return run;
+}
+const storage = "marketlens-briefs";
+test("two tabs merge different periods and reject stale same-period saves",async()=>{
+  const disk = new Map(), a=tab(disk), b=tab(disk);
+  await a('open("day")'); await b('open("week")');
+  await Promise.all([a('submit({note:"day"})'),b('submit({note:"week"})')]);
+  assert.deepEqual(JSON.parse(disk.get(storage)).map(x=>x.note).sort(),["day","week"]);
+  await a('open("day")'); await b('open("day")');
+  await a('submit({note:"new"})');
+  await assert.rejects(b('submit({note:"stale"})'),/更改归档/);
+  assert.equal(JSON.parse(disk.get(storage))[0].note,"new");
+});
+test("eviction requires explicit consent and rechecks the actual victim",async()=>{
+  const rows=Array.from({length:52},(_,id)=>({id,mode:"day",start:"2026-01-01",end:"2026-01-01",note:"old"}));
+  const disk=new Map([[storage,JSON.stringify(rows)]]);
+  const a=tab(disk);
+  await a('open("week")');
+  assert.match(a("body"),/含笔记.*exportOld.*checkbox.*required/);
+  assert.equal(disk.get(storage),JSON.stringify(rows));
+  rows.reverse(); disk.set(storage,JSON.stringify(rows));
+  await assert.rejects(a('submit({note:"stale"})'),/更改归档/);
+  await a('open("week")'); await a('submit({note:"new"})');
+  const saved=JSON.parse(disk.get(storage));
+  assert.equal(saved.length,52);
+  assert.deepEqual(saved.slice(1),rows.slice(0,-1));
+  await a('open("week")'); assert.doesNotMatch(a("body"),/checkbox/);
+});
+test("intraday benchmark must agree with daily price and session",async()=>{
+  for(const [price,day,ok] of [[98,"2026-01-05",false],[100,"2026-01-02",false],[100,"2026-01-05",true]]) {
+    const run=tab();
+    run(`const daily={unit:"USD",rows:[["2025-12-31",99],["${day}",100]]};
+      quotes.SPY=daily; quotes.QQQ={...daily,rows:[["2026-01-02",99],["2026-01-05",100]]};
+      Market.get = () => ({date:"2026-01-06",unit:"USD",previous:${price},stamp:1000,rows:[["10:00",100,1,1000]]});
+      globalThis.fetch=async path=>({ok:true,json:async()=>path==="/news"?[]:daily});
+      Research.settings("autoResearch",true);
+      Research.onMinute("QQQ",{date:"2026-01-06",previousDate:"2026-01-05",stamp:1000,phase:"regular",
+        rows:[["10:00",101,1,1000]],change:1,triggers:[]})`);
+    await new Promise(resolve=>setImmediate(resolve));
+    const r=run("Research.reports()[0]");
+    assert.ok(!r.issues.join().includes("任务未完成"),r.issues.join());
+    const spy=r.comparisons.find(x=>x.code==="SPY");
+    if(ok) assert.equal(spy.gap,1);
+    else { assert.equal(spy,undefined); assert.match(r.issues.join(),/SPY 无法核对/); }
+  }
+});
+test("retry only failed symbols once, and manual refresh cancels retry",async()=>{
+  const run=tab();
+  run(`const Desk={daily(){}}, calls=[], timers=new Map();
+    Market.afterDaily=()=>{}; state.watch=["QQQ","SPY"];
+    setTimeout=(cb,ms)=>{timers.set(cb,ms); return cb};
+    clearTimeout=id=>timers.delete(id);
+    request=async s=>{calls.push(s); if(s==="QQQ" && calls.filter(x=>x===s).length===1) throw Error()}`);
+  await run("refresh()");
+  assert.equal(run("[...timers.values()][0]"),60000);
+  await run("[...timers.keys()][0]()");
+  assert.equal(run('calls.filter(s=>s==="SPY").length'),1);
+  assert.equal(run('calls.filter(s=>s==="QQQ").length'),2);
+  assert.equal(run("timers.size"),0);
+  await run("calls.length=0; refresh()"); await run("refresh()");
+  assert.equal(run("timers.size"),0);
+});
+test("restore replaced control without stealing another control's focus",()=>{
+  const run=tab();
+  run(`const old={dataset:{action:"range",arg:"21"},closest:g=>g===".hero"};
+    document.activeElement=old;
+    const restore=rememberFocus();
+    let count=0;
+    document.querySelectorAll=()=>[{dataset:{action:"range",arg:"0"}},{dataset:old.dataset,focus:()=>count++}];
+    document.activeElement={}; restore();`);
+  assert.equal(run("count"),0);
+  assert.equal(run("document.activeElement=document.body={}; restore(); count"),1);
+});

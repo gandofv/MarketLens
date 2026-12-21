@@ -223,12 +223,18 @@ const Research = (() => {
             r.cutoff - bar[3] > 120
           )
             return null;
+          // Only compare returns based on the same verified prior session.
+          if (Market.prior(code, m, d) !== previous) {
+            if (!live) return null;
+            d = await api("/quote/" + code, null, 22000);
+            if (Market.prior(code, m, d) !== previous) return null;
+          }
           const change = ret(m.previous, bar[1]);
           return { code, label, change, gap: r.change - change };
         }
         const index = (x) => x?.rows.findIndex((row) => row[0] === date);
         if (live && (!d || d.demo || d.csv || index(d) < 1))
-          d = await api("/quote/" + code);
+          d = await api("/quote/" + code, null, 22000);
         const i = index(d);
         if (
           !d ||
@@ -250,7 +256,7 @@ const Research = (() => {
       );
       const b = await compare(bench, "参考市场");
       if (b) r.comparisons.push(b);
-      else r.issues.push(bench + " 缺少同口径、同日期行情。");
+      else r.issues.push(bench + (r.cutoff ? " 无法核对盘中报价或昨收，已跳过比较。" : " 缺少同口径、同日期行情。"));
       const gap = b && Math.abs(b.gap);
       if (
         !b ||

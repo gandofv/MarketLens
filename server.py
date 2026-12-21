@@ -1,7 +1,9 @@
 """Local-only MarketLens quote bridge. Python 3.10+."""
 import datetime as dt
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 import json
 import math
+import time
 import os
 import re
 import urllib.request
@@ -51,15 +53,30 @@ def normalize(doc, symbol, now=None):
                 rows=[[k,*data[k]] for k in sorted(data)])
 
 
+# Bound both socket inactivity and total wait (including slow reads and DNS).
+_quote_pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="daily")
+
+
+def _daily_source(host, symbol, timeout):
+    url = f'https://{host}.finance.yahoo.com/v8/finance/chart/{quote(symbol)}?range=2y&interval=1d'
+    req = urllib.request.Request(url, headers={'User-Agent':'Mozilla/5.0'})
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        return normalize(json.load(response), symbol)
+
+
 def fetch(symbol):
+    # Reserve time for failover before the browser's 22 second deadline.
+    deadline = time.monotonic() + 20
     for host in ('query1', 'query2'):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        budget = min(10, remaining)
+        task = _quote_pool.submit(_daily_source, host, symbol, min(9, budget))
         try:
-            url = f'https://{host}.finance.yahoo.com/v8/finance/chart/{quote(symbol)}?range=2y&interval=1d'
-            req = urllib.request.Request(url, headers={'User-Agent':'Mozilla/5.0'})
-            with urllib.request.urlopen(req, timeout=18) as r:
-                return normalize(json.load(r), symbol)
-        except (OSError, ValueError, KeyError, TypeError, IndexError):
-            continue
+            return task.result(timeout=budget)
+        except (FutureTimeout, OSError, ValueError, KeyError, TypeError, IndexError):
+            task.cancel()
     raise ValueError('Feed unavailable')
 
 

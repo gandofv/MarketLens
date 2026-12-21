@@ -201,11 +201,11 @@ const Market = (() => {
     pending.set(s, task);
     return task;
   }
-  function prior(s, m) {
-    const q = quotes[s];
+  function prior(s, m, q = quotes[s]) {
+    if (!Number.isFinite(m.previous) || m.previous <= 0) return null;
     if (!q || q.csv || q.demo || q.unit !== m.unit) return null;
     const rows = q.rows.filter((x) => x[0] < m.date);
-    if (!rows.length || Math.abs(ret(last(rows)[1], m.previous)) > 0.5)
+    if (!rows.length || !(last(rows)[1] > 0) || Math.abs(ret(last(rows)[1], m.previous)) > 0.5)
       return null;
     return last(rows)[0];
   }
@@ -268,6 +268,7 @@ const Market = (() => {
     }
   }
   function paint() {
+    const restore = rememberFocus();
     if (page === 0) {
       Desk.paint();
       const s = state.selected,
@@ -293,6 +294,7 @@ const Market = (() => {
     }
     if (page === 8 && $("#minuteInvest"))
       $("#minuteInvest").innerHTML = investButton(state.selected);
+    restore();
   }
   function investButton(s) {
     return context(s) ? btn("intraday", "调查盘中", "link", s) : "";
@@ -495,6 +497,7 @@ const Market = (() => {
   }
   return {
     get,
+    prior,
     health(s) {
       const m = get(s);
       const label = quotes[s].csv
