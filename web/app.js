@@ -57,7 +57,13 @@ const names = [
   "异动调查",
   "市场简报",
 ];
+const companyAliases = {
+  MU: ["Micron Technology", "Micron", "Micron Technology Inc", "美光", "美光科技"],
+  AAPL: ["Apple"], NVDA: ["Nvidia"], MSFT: ["Microsoft"], TSLA: ["Tesla"],
+  GOOGL: ["Google", "Alphabet"], AMZN: ["Amazon"],
+};
 const labels = {
+  MU: ["美光科技", "#1769bc", "M"],
   QQQ: ["纳斯达克 100 ETF", "#2761df", "Q"],
   SPY: ["标普 500 ETF", "#252d48", "S"],
   "510300.SS": ["沪深 300 ETF", "#dc544e", "沪"],
@@ -1044,28 +1050,39 @@ function schedule() {
 function search(add) {
   modal(
     add ? "添加自选" : "搜索标的",
-    '<input id="query" placeholder="QQQ、苹果、510300.SS…" style="margin:14px 0"><div id="matches"></div><div class="down" id="err"></div>',
+    '<input id="query" placeholder="代码或常用公司名，如 MU、Micron、美光…" style="margin:14px 0"><div id="matches"></div><div class="down" id="err"></div>',
   );
   const q = $("#query");
   q.oninput = () => {
-    let term = q.value.trim().toUpperCase(),
-      list = Object.keys(quotes).filter(
-        (s) =>
-          (s + " " + quotes[s].name + " " + labels[s]?.[0])
-            .toUpperCase()
-            .includes(term) &&
-          (!add || !state.watch.includes(s)),
-      );
-    $("#matches").innerHTML =
-      list.map((s) => watchRow(s, add ? "pin" : "select")).join("") +
-        (online && valid(term) && !quotes[term]
-          ? btn("load", "从 Yahoo 加载并添加 " + term, "link", term)
-          : "") || '<p class="muted">暂无匹配项，可在数据管理中导入 CSV。</p>';
+    $("#err").textContent = "";
+    const term = q.value.trim().replace(/\s+/g, " ").toUpperCase();
+    const alias = Object.keys(companyAliases).find((s) =>
+      companyAliases[s].some((name) => name.toUpperCase() === term),
+    );
+    const code = alias || term;
+    const list = Object.keys(quotes).filter((s) =>
+      (!add || !state.watch.includes(s)) &&
+      (s === code || [s, quotes[s].name, labels[s]?.[0] || "", ...(companyAliases[s] || [])]
+        .join(" ").toUpperCase().includes(term)),
+    );
+    const matches = $("#matches");
+    if (add && state.watch.includes(code)) {
+      matches.innerHTML = '<p class="muted">' + esc(code) + " 已在自选中。</p>";
+      return;
+    }
+    const local = list.sort((a,b) => Number(b === code) - Number(a === code))
+      .map((s) => watchRow(s, add ? "pin" : "select")).join("");
+    const name = Object.hasOwn(companyAliases, code) ? companyAliases[code][0] : "";
+    const load = online && valid(code) && !quotes[code]
+      ? btn("load", "从 Yahoo 加载并添加 " + code + (name ? " · " + name : ""), "link", code)
+      : "";
+    matches.innerHTML = ((name ? load + local : local + load) ||
+      '<p class="muted">' + (online ? "暂无匹配项，请输入股票代码。" : "暂无本地行情，请启动本机服务或导入 CSV。") + "</p>");
   };
   q.oninput();
   q.focus();
   q.onkeydown = (e) => {
-    if (e.key === "Enter") $("#matches button")?.click();
+    if (!e.isComposing && e.key === "Enter") $("#matches button")?.click();
   };
 }
 function parseDate(d) {
@@ -1317,7 +1334,7 @@ document.addEventListener("click", async (e) => {
         if (b.isConnected) {
           $("#err").textContent = err.message;
           b.disabled = false;
-          b.textContent = "重试";
+          b.textContent = "重试 " + s;
         }
       }
       break;

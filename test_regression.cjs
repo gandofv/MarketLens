@@ -97,3 +97,29 @@ test("restore replaced control without stealing another control's focus",()=>{
   assert.equal(run("count"),0);
   assert.equal(run("document.activeElement=document.body={}; restore(); count"),1);
 });
+test("watchlist resolves Micron names to MU and clears previous errors", async () => {
+  const run = tab();
+  run(`const nodes = {"#query":{value:"",focus(){}}, "#matches":{}, "#err":{textContent:"old"}};
+    document.querySelector = key => nodes[key];
+    modal = () => {};
+    search(true);
+    function typeName(value) {
+      nodes["#query"].value=value;
+      nodes["#query"].oninput();
+      return nodes["#matches"].innerHTML;
+    }`);
+  for (const term of ["micron","MU","美光科技","美光"," Micron  Technology "]) {
+    const html = run("typeName("+JSON.stringify(term)+")");
+    assert.match(html,/data-action="load" data-arg="MU"/);
+    assert.doesNotMatch(html,/data-arg="MICRON"/);
+  }
+  assert.equal(run('nodes["#err"].textContent'),"");
+  assert.match(run('typeName("AMD")'),/data-arg="AMD"/);
+  run(`globalThis.fetch=async path=>{globalThis.path=path;return {ok:true,json:async()=>({
+    name:"Micron Technology",unit:"USD",rows:[["2026-01-02",90],["2026-01-05",100]]
+  })}}`);
+  await run('request("MU")');
+  assert.equal(run("path"),"/quote/MU");
+  assert.match(run('typeName("micron")'),/data-action="pin" data-arg="MU"/);
+  assert.match(run('state.watch.push("MU"); typeName("micron")'),/已在自选/);
+});
