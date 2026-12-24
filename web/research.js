@@ -2,6 +2,7 @@
 const Research = (() => {
   const storage = "marketlens-investigations";
   const peers = {
+    MU: ["SNDK"],
     NVDA: ["AMD", "AVGO"],
     MSFT: ["GOOGL", "ORCL"],
     AAPL: ["MSFT", "GOOGL"],
@@ -188,6 +189,7 @@ const Research = (() => {
   }
   async function investigate({ r, q, cache }) {
     const { s, date, previous } = r;
+    const group = Policy.sector(s);
     function step(name) {
       if (r.timing.length)
         last(r.timing).ms = Date.now() - last(r.timing).start;
@@ -256,9 +258,16 @@ const Research = (() => {
       );
       const b = await compare(bench, "参考市场");
       if (b) r.comparisons.push(b);
-      else r.issues.push(bench + (r.cutoff ? " 无法核对盘中报价或昨收，已跳过比较。" : " 缺少同口径、同日期行情。"));
+      else
+        r.issues.push(
+          bench +
+            (r.cutoff
+              ? " 无法核对盘中报价或昨收，已跳过比较。"
+              : " 缺少同口径、同日期行情。"),
+        );
       const gap = b && Math.abs(b.gap);
       if (
+        group ||
         !b ||
         gap >= 0.75 ||
         Math.abs(r.z) >= 1.5 ||
@@ -267,11 +276,22 @@ const Research = (() => {
       ) {
         const others = cn
           ? ["510050.SS", "510500.SS"]
-          : peers[s] || ["QQQ", "DIA"];
+          : group
+            ? [group.etf, peers[s]?.[0] || group.peer]
+            : peers[s] || ["QQQ", "DIA"];
         const symbols = others.filter((k) => k !== bench && k !== s);
         step("交叉检查 " + symbols.join("、"));
         const results = await Promise.all(
-          symbols.map((k) => compare(k, "对照标的")),
+          symbols.map((k) =>
+            compare(
+              k,
+              group
+                ? k === group.etf
+                  ? group.name + " ETF"
+                  : group.name + " 对照"
+                : "对照标的",
+            ),
+          ),
         );
         results.forEach((item, i) =>
           item
@@ -288,18 +308,30 @@ const Research = (() => {
         const name = provider === "yahoo" ? "Yahoo Finance" : "Google News";
         step("检索 " + name + " 的交易窗口新闻");
         try {
-          const items = await api("/news", {
-            provider,
-            symbol: s,
-            date,
-            previous,
-            cutoff: r.cutoff,
-          });
+          const items = await api(
+            "/news",
+            {
+              provider,
+              symbol: s,
+              date,
+              previous,
+              cutoff: r.cutoff,
+              deep: provider === "yahoo",
+            },
+            18000,
+          );
           r.items = clean([
             ...r.items,
             ...items.map((x) => ({ ...x, via: name })),
           ]);
-          step(name + " 匹配 " + items.length + " 条标题");
+          step(
+            name +
+              " 匹配 " +
+              items.length +
+              " 条标题，读取 " +
+              items.filter((x) => x.excerpt).length +
+              " 条正文摘录",
+          );
         } catch {
           r.issues.push(name + " 检索失败。");
         }
@@ -400,7 +432,7 @@ const Research = (() => {
     const links = r.items
       .map(
         (x, i) =>
-          `<div class="entry"><a href="${esc(x.url.startsWith("https://") ? x.url : "#")}" target="_blank" rel="noopener noreferrer">[${i + 1}] ${esc(x.title)} ↗</a><br><small>${esc(x.publisher)} · ${esc(x.time)} · ${esc(x.via)}</small></div>`,
+          `<div class="entry"><a href="${esc(x.url.startsWith("https://") ? x.url : "#")}" target="_blank" rel="noopener noreferrer">[${i + 1}] ${esc(x.title)} ↗</a><br><small>${esc(x.publisher)} · ${esc(x.time)} · ${esc(x.via)} · ${x.excerpt ? "正文摘录" : "仅标题"}</small>${x.excerpt ? "<p>" + esc(x.excerpt) + "</p>" : ""}</div>`,
       )
       .join("");
     return `<div class="card investigation"><div class="row wrap"><h2>${esc(r.s)}　${tag(r.change)}</h2><small>${esc(r.previous)} → ${esc(r.date)} · ${esc(r.source)}</small></div>
@@ -422,7 +454,7 @@ const Research = (() => {
    ${!active ? "<h3>下一步核查</h3><p>" + esc(followup(r)) + "</p>" : ""}
    ${active ? "" : Desk.panel(r)}
    <h3>组合影响</h3><p>${esc(r.impact)}</p>
-   ${links ? "<h3>新闻证据</h3><small>按市场当地时间展示，限前收盘后至本次报价或日线收盘。仅检索标题，未核实全文。" + (r.model ? "已用 Ollama 筛选。" : "按关键词分类。") + "</small>" + links : ""}
+   ${links ? "<h3>新闻证据</h3><small>按市场当地时间展示，限前收盘后至本次报价或日线收盘。正文摘录仅提供上下文，不能证明因果。" + (r.model ? "已用 Ollama 筛选。" : "按关键词分类。") + "</small>" + links : ""}
    ${r.issues.length ? '<div class="muted">' + esc(r.issues.join(" ")) + "</div>" : ""}
    <details ${active ? "open" : ""}><summary>调查过程 · ${r.steps.length} 步</summary><ol>${r.steps.map((x, i) => "<li>" + esc(x) + (r.timing?.[i] ? " · " + (r.timing[i].ms == null ? "执行中" : fmt(r.timing[i].ms / 1000, 1) + " 秒") : "") + "</li>").join("")}</ol></details>
    ${!active ? '<div class="row wrap"><small>' + esc(new Date(r.created).toLocaleString("zh-CN")) + (r.auto ? " · 自动" : " · 手动") + "</small>" + btn("exportReport", "导出报告", "link", r.key) + "</div>" : ""}</div>`;
@@ -493,6 +525,7 @@ const Research = (() => {
                   (i + 1) +
                   "] " +
                   x.title +
+                  (x.excerpt ? "\n正文摘录 · " + x.excerpt : "") +
                   "\n" +
                   x.publisher +
                   " · " +

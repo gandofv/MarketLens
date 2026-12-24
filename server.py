@@ -97,7 +97,7 @@ def plan(data, followup=False):
         '根据目标和已有证据，每轮从 available 选择一个最有用的工具，返回 JSON {"tool":"工具名"}。'
         'history 是上期涨跌，risk 是区间回撤，news 是已有调查标题，memory 是用户复盘笔记。'
         '获得足够证据或无工具时，返回 {"tool":"finish","summary":"中文复盘","refs":["代码"]}。'
-        'summary 限180字，指出观察和待验证问题，仅用提供的事实，不作投资建议或因果断言。'
+        'summary 限180字，指出观察和待验证问题，不作确定归因，百分比须与所引标的一致，仅用提供的事实，不作投资建议或因果断言。'
         'refs 至少引用一个本期实际代码。缺数据要明示。输入如下\n'
     )
     if followup:
@@ -136,7 +136,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.headers.get('Host') != ADDRESS:
             return self.send_error(403)
-        static = {'/desk.js':('desk.js','text/javascript'),'/brief.js':('brief.js','text/javascript'),'/market.js':('market.js','text/javascript'),'/research.js':('research.js','text/javascript'),'/':('index.html','text/html'),'/style.css':('style.css','text/css'),
+        static = {'/policy.js':('policy.js','text/javascript'),'/sessions.js':('sessions.js','text/javascript'),'/desk.js':('desk.js','text/javascript'),'/brief.js':('brief.js','text/javascript'),'/market.js':('market.js','text/javascript'),'/research.js':('research.js','text/javascript'),'/':('index.html','text/html'),'/style.css':('style.css','text/css'),
                   '/app.js':('app.js','text/javascript'),'/data.js':('data.js','text/javascript')}
         if self.path in static:
             name, mime = static[self.path]
@@ -175,7 +175,7 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == '/plan':
                 result = plan(data)
             elif self.path == '/news':
-                result = research.news(data['symbol'], data['provider'], data['previous'], data['date'], data.get('cutoff'))
+                result = research.news(data['symbol'], data['provider'], data['previous'], data['date'], data.get('cutoff'),data.get('deep') is True)
             else:
                 result = research.rank(data['symbol'],data['titles'])
             self.send_body(json.dumps(result).encode(),'application/json')

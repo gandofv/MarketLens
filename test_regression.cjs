@@ -15,7 +15,7 @@ function tab(disk = new Map()) {
     AbortController, AbortSignal, setTimeout, clearTimeout, console,
   });
   const run = code => vm.runInContext(code, ctx);
-  for (const name of ["data","market","research","brief","app"]) {
+  for (const name of ["sessions","policy","data","market","research","brief","app"]) {
     const js = fs.readFileSync(__dirname+"/web/"+name+".js","utf8");
     run(name === "app" ? js.slice(0,js.lastIndexOf("\nrender();")) : js);
   }
@@ -122,4 +122,44 @@ test("watchlist resolves Micron names to MU and clears previous errors", async (
   assert.equal(run("path"),"/quote/MU");
   assert.match(run('typeName("micron")'),/data-action="pin" data-arg="MU"/);
   assert.match(run('state.watch.push("MU"); typeName("micron")'),/已在自选/);
+});
+
+test("large watchlists preserve extremes, benchmark, risk, focus and unusual volume",()=>{
+  const run=tab();
+  const ids=run(`Policy.sample(Array.from({length:50},(_,i)=>({
+    s:i===10?"SPY":"T"+i,change:25-i,draw:i===23?-70:-1,volumeRatio:i===22?9:1
+  })),"T16").map(x=>x.s)`);
+  assert.equal(new Set(ids).size,20);
+  for(const key of ["SPY","T0","T49","T23","T22","T16"])assert.ok(ids.includes(key));
+});
+test("holiday-aware cutoff distinguishes a US-only from a mixed report",()=>{
+  const run=tab();
+  assert.equal(run('Policy.close("US","2026-12-24")'),13);
+  assert.equal(run('Policy.lastOpen("US","2026-12-25")'),"2026-12-24");
+  assert.equal(run('Policy.lastOpen("CN","2026-02-23")'),"2026-02-13");
+  assert.equal(run('Policy.settled("2026-12-25",["US"],new Date("2026-12-24T18:19Z"))'),false);
+  assert.equal(run('Policy.settled("2026-12-25",["US"],new Date("2026-12-24T18:20Z"))'),true);
+  assert.equal(run('Policy.settled("2026-12-25",["US","CN"],new Date("2026-12-24T18:20Z"))'),false);
+  assert.equal(run('Policy.settled("2026-12-25",["US","CN"],new Date("2026-12-25T07:20Z"))'),true);
+  assert.equal(run('Policy.settled("2026-07-10",["US"],new Date("2026-07-10T20:20Z"))'),true);
+});
+test("unsupported claims fail even with a real evidence ID",()=>{
+  const run=tab();
+  for(const text of ["MU -12%","MU 财报不及预期","由于芯片需求导致下跌","MU +5%","MU -5 个百分点"])
+    assert.equal(run('Policy.supported('+JSON.stringify(text)+',["MU -5%"])'),false);
+  assert.equal(run('Policy.supported("MU -5.00%",["MU -5%"])'),true);
+});
+test("MU uses a sector control, unknown tickers do not get a fabricated sector",()=>{
+  const run=tab();
+  assert.equal(run('Policy.sector("MU").etf'),"SOXX");
+  assert.equal(run('Policy.sector("UNKNOWN")'),undefined);
+});
+test("brief passes full breadth alongside a bounded and balanced sample",async()=>{
+  const run=tab();
+  await run(`Brief.run({rows:Array.from({length:50},(_,i)=>({s:"T"+i,watch:true,change:24-i})),missing:["BAD"],reports:[],mode:"week",start:"2026-12-21",end:"2026-12-25"},
+    async input=>{globalThis.snapshot=input;return {tool:"finish",summary:"T49 -25%",refs:["T49"]}})`);
+  assert.equal(run("snapshot.coverage.valid"),50);
+  assert.equal(run("snapshot.coverage.missing"),1);
+  assert.equal(run("snapshot.returns.length"),20);
+  assert.match(run("snapshot.coverage.watch"),/24 只上涨，25 只下跌/);
 });

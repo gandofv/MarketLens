@@ -45,7 +45,7 @@ const Market = (() => {
   const current = (s) => (intraday && get(s)?.rows.length >= 2 ? get(s) : null);
   const stale = (s, m) =>
     failed.has(s) ||
-    clock() - m.checked > 180 ||
+    (clock() - m.checked > 180 && !(m.phase === "closed" && due.get(s) > clock())) ||
     (["pre", "regular", "post"].includes(m.phase) && clock() - m.stamp > 120);
   const fresh = (s) => {
     const m = get(s);
@@ -188,7 +188,16 @@ const Market = (() => {
           s,
           Math.max(
             clock() + 1,
-            started + (["closed", "break"].includes(m.phase) ? 120 : cadence()),
+            started +
+              (m.phase === "closed" &&
+              !Policy.close(
+                Policy.market(s),
+                Policy.local(Policy.market(s), new Date()).slice(0, 10),
+              )
+                ? 900
+                : ["closed", "break"].includes(m.phase)
+                  ? 120
+                  : cadence()),
           ),
         );
         return m;
@@ -205,7 +214,11 @@ const Market = (() => {
     if (!Number.isFinite(m.previous) || m.previous <= 0) return null;
     if (!q || q.csv || q.demo || q.unit !== m.unit) return null;
     const rows = q.rows.filter((x) => x[0] < m.date);
-    if (!rows.length || !(last(rows)[1] > 0) || Math.abs(ret(last(rows)[1], m.previous)) > 0.5)
+    if (
+      !rows.length ||
+      !(last(rows)[1] > 0) ||
+      Math.abs(ret(last(rows)[1], m.previous)) > 0.5
+    )
       return null;
     return last(rows)[0];
   }

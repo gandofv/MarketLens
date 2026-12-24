@@ -2,6 +2,11 @@
 import datetime as dt
 import json
 import os
+from pathlib import Path
+import articles
+
+_schedule = (Path(__file__).parent/'web'/'sessions.js').read_text(encoding='utf8')
+SESSIONS = json.loads(_schedule.split('=',1)[1].strip().rstrip(';'))
 import re
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlencode, urlsplit
@@ -10,6 +15,7 @@ from xml.etree import ElementTree
 from zoneinfo import ZoneInfo
 
 ALIASES = {
+    'MU':'Micron', 'AMD':'Advanced Micro Devices', 'AVGO':'Broadcom',
     'NVDA': 'Nvidia', 'MSFT': 'Microsoft', 'AAPL': 'Apple', 'TSLA': 'Tesla',
     'AMZN': 'Amazon', 'META': 'Meta Platforms', 'GOOGL': 'Alphabet',
     'QQQ': 'Nasdaq 100', 'SPY': 'S&P 500', 'VOO': 'S&P 500', 'XLK': 'Technology Select Sector',
@@ -56,13 +62,13 @@ def candidates(symbol, provider, start, end):
             yield row.findtext('title'), row.findtext('link'), row.findtext('source'), stamp
 
 
-def news(symbol, provider, previous, date, cutoff=None):
+def news(symbol, provider, previous, date, cutoff=None, deep=False):
     if not re.fullmatch(r'[A-Z0-9][A-Z0-9.-]{0,17}',symbol) or provider not in ('yahoo','google'):
         raise ValueError('invalid query')
     cn = symbol.endswith(('.SS','.SZ'))
     zone = ZoneInfo('Asia/Shanghai' if cn else 'America/New_York')
     def close(day):
-        return dt.datetime.combine(dt.date.fromisoformat(day),dt.time(15 if cn else 16),zone)
+        return dt.datetime.combine(dt.date.fromisoformat(day),dt.time(15 if cn else 13 if day in SESSIONS["earlyUS"] else 16),zone)
     start,end = close(previous),close(date)
     if cutoff is not None:
         stop = dt.datetime.fromtimestamp(int(cutoff),zone)
@@ -91,7 +97,10 @@ def news(symbol, provider, previous, date, cutoff=None):
         topic = next((k for k,v in TOPICS.items() if re.search(v,title,re.I)), '市场动态')
         items.append(dict(title=title,url=url,publisher=pub[:90],topic=topic,
                           time=dt.datetime.fromtimestamp(stamp,zone).isoformat()))
-    return sorted(items,key=lambda x:(x['topic']!='市场动态',x['time']),reverse=True)[:12]
+    items = sorted(items,key=lambda x:(x['topic']!='市场动态',x['time']),reverse=True)[:12]
+    if deep and provider=='yahoo':
+        articles.enrich(items,pattern,start,end)
+    return items
 
 
 def rank(symbol, titles):

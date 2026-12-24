@@ -18,21 +18,30 @@ const Brief = (() => {
   const shift = (day, n) => dateOf(new Date(Date.parse(day) + 86400000 * n));
   const monday = (day) => shift(day, -((new Date(day).getUTCDay() + 6) % 7));
   const action = (arg, label, cls = "flat") => btn("brief", label, cls, arg);
-  function windowFor(day, kind, back, closed) {
+  function windowFor(day, kind, back, closed, settled = null) {
     if (kind === "day") return [day, day];
     let start = monday(day);
     if (kind === "current")
       return [start, day > shift(start, 4) ? shift(start, 4) : day];
-    if (day < shift(start, 4) || (day === shift(start, 4) && !closed))
+    if (!(
+      settled ??
+      (day > shift(start, 4) || (day === shift(start, 4) && closed))
+    ))
       start = shift(start, -7);
     start = shift(start, -7 * back);
     return [start, shift(start, 4)];
   }
-  function measure(rows, start, end, daily) {
+  function measure(rows, start, end, daily, region = null) {
     const past = rows.filter((r) => r[0] < start),
       base = last(past);
     const points = rows.filter((r) => r[0] >= start && r[0] <= end);
-    if (!points.length || !base || base[0] < shift(start, -7)) return null;
+    if (
+      !points.length ||
+      !base ||
+      (base[0] < shift(start, -7) &&
+        (!region || base[0] !== Policy.lastOpen(region, shift(start, -1))))
+    )
+      return null;
     const final = last(points);
     let peak = base[1],
       draw = 0;
@@ -43,7 +52,13 @@ const Brief = (() => {
     const previous = daily
       ? past.at(-2)
       : last(past.filter((r) => r[0] < shift(start, -7)));
+    const history = past.slice(-20).map((x) => x[2]);
+    const volumeRatio =
+      history.length === 20 && history.every((v) => v > 0) && final[2] > 0
+        ? final[2] / mean(history)
+        : 0;
     return {
+      volumeRatio,
       from: base[0],
       to: final[0],
       price: final[1],
@@ -60,17 +75,8 @@ const Brief = (() => {
       distance = back ?? offset;
     const symbols = [...new Set([...benchmarks, ...state.watch])];
     const demo = symbols.every((s) => quotes[s].demo);
-    const now = new Date(),
-      ny = new Intl.DateTimeFormat("sv-SE", {
-        timeZone: "America/New_York",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        hourCycle: "h23",
-      }).format(now);
-    const today = ny.slice(0, 10);
+    const now = new Date();
+    const today = Policy.local("US", now).slice(0, 10);
     const dates = [
       ...new Set(
         symbols.flatMap((s) =>
@@ -85,18 +91,38 @@ const Brief = (() => {
     const day =
       period === "day" ? dates.at(-1 - distance) : demo ? last(dates) : today;
     if (!day) return null;
+    const markets = [
+      ...new Set(symbols.filter((s) => !quotes[s].demo).map(Policy.market)),
+    ];
     const [start, end] = windowFor(
       day,
       period,
       distance,
-      demo || ny.slice(-5) >= "16:20",
+      true,
+      demo || period !== "week"
+        ? null
+        : Policy.settled(shift(monday(day), 4), markets, now),
     );
     const rows = [],
       missing = [];
     for (const s of symbols) {
       const q = quotes[s],
-        value = measure(q.rows, start, end, period === "day");
-      if (!value || (q.demo && !demo)) {
+        value = measure(
+          q.rows,
+          start,
+          end,
+          period === "day",
+          q.demo || q.csv ? null : Policy.market(s),
+        );
+      const region = Policy.market(s);
+      const partialWeek =
+        period === "week" &&
+        !q.demo &&
+        !q.csv &&
+        value &&
+        (value.to !== Policy.lastOpen(region, end) ||
+          value.from !== Policy.lastOpen(region, shift(start, -1)));
+      if (!value || partialWeek || (q.demo && !demo)) {
         missing.push(s);
         continue;
       }
@@ -122,6 +148,7 @@ const Brief = (() => {
         s: r.s,
         date: r.date,
         key: r.key,
+        excerpt: r.items[0]?.excerpt,
         title: r.items[0]?.title || "暂无新闻标题",
       }));
     return {
@@ -268,9 +295,11 @@ const Brief = (() => {
         "</div>"
       );
     const { list, up, down, flat, title } = overviewText(r);
-    const early = r.rows.filter(
-      (x) =>
-        x.to !== r.end || (r.mode === "week" && x.from !== shift(r.start, -3)),
+    const early = r.rows.filter((x) =>
+      x.source === "Yahoo Finance"
+        ? x.to !== Policy.lastOpen(Policy.market(x.s), r.end) ||
+          x.from !== Policy.lastOpen(Policy.market(x.s), shift(r.start, -1))
+        : x.to !== r.end,
     );
     const ai = showing
       ? r.ai
@@ -333,13 +362,14 @@ const Brief = (() => {
   }
   <p class="muted">${caveat}${early.length ? "\n日期需核对 · " + esc(early.map((x) => x.s).join("、")) : ""}${r.missing.length ? "\n未纳入（缺少有效数据或混入模拟行情） · " + esc(r.missing.join("、")) : ""}</p></div>
   <div class="columns"><div class="card"><div class="row"><h2>本地 AI 复盘</h2>${online && !showing && !pending && r.rows.length ? action("plan", "开始分析", "link") : ""}</div>
-  ${ai ? "<p>" + esc(ai.summary) + "</p><small>AI 草稿 · " + esc(ai.refs.join("、")) + " · " + esc(ai.trace.join(" → ")) + "</small>" : '<p class="muted">' + esc(showing ? "未保存 AI 解读" : pending ? status : online ? status || "按需调用 Ollama，按涨跌幅降序分析前 20 个标的。模型可查上期表现、回撤、调查标题和已保存的笔记。" : "启动本地服务并运行 Ollama 后可用。") + "</p>"}
+  ${ai ? "<p>" + esc(ai.summary) + "</p><small>AI 草稿 · " + esc(ai.refs.join("、")) + " · " + esc(ai.trace.join(" → ")) + "</small>" : '<p class="muted">' + esc(showing ? "未保存 AI 解读" : pending ? status : online ? status || "按需调用 Ollama，优先覆盖基准、涨跌两端、深回撤与放量标的。模型可查上期表现、回撤、调查标题和已保存的笔记。" : "启动本地服务并运行 Ollama 后可用。") + "</p>"}
+  ${r.rows.length ? "<small>有效标的 " + r.rows.length + " · AI 样本上限 " + Math.min(20, r.rows.length) + " · 未纳入 " + r.missing.length + "</small>" : ""}
   ${r.note ? "<p>复盘笔记\n" + esc(r.note) + "</p>" : ""}</div>
   <div class="card"><h2>同期调查线索</h2>${r.reports.map((x) => action("report:" + x.key, esc(x.date + " · " + x.s + "　" + x.title), "link")).join("") || '<p class="muted">本期没有已保存的调查。可从「调查」页发起异动分析。</p>'}</div></div>
   <div class="card"><h2>复盘档案</h2><div class="archive">${book.map((x, i) => action("open:" + i, esc(label(x)) + "　›", "alertline")).join("") || "保存后可在此回看当时的数据和笔记。"}</div><small>仅保存在当前浏览器，最多保留 52 份。同一期再次保存会更新快照。</small></div></div>`;
   }
   async function run(r, ask) {
-    const rows = r.rows.slice(0, 20),
+    const rows = Policy.sample(r.rows, state.selected),
       trace = [],
       evidence = {};
     const select = (field) =>
@@ -351,7 +381,11 @@ const Brief = (() => {
         r.reports
           .filter((x) => rows.some((y) => y.s === x.s))
           .slice(0, 4)
-          .map((x) => [x.date, x.s, x.title.slice(0, 130)]),
+          .map((x) => [
+            x.date,
+            x.s,
+            x.title.slice(0, 130) + (x.excerpt ? " · " + x.excerpt : ""),
+          ]),
       memory: () =>
         !Desk.enabled()
           ? []
@@ -386,6 +420,12 @@ const Brief = (() => {
       );
       const a = await ask({
         goal: label(r) + " 复盘，分析区间涨跌与风险",
+        coverage: {
+          valid: r.rows.length,
+          missing: r.missing.length,
+          sampled: rows.length,
+          watch: overviewText(r).title,
+        },
         returns: rows.map((x) => [x.s, x.from, x.to, pct(x.change)]),
         available,
         evidence,
@@ -396,7 +436,23 @@ const Brief = (() => {
         a.summary.trim() &&
         Array.isArray(a.refs) &&
         a.refs.length &&
-        a.refs.every((s) => rows.some((x) => x.s === s))
+        a.refs.every((s) => rows.some((x) => x.s === s)) &&
+        Policy.supported(
+          a.summary,
+          rows
+            .filter((x) => a.refs.includes(x.s))
+            .map((x) =>
+              [
+                x.s,
+                pct(x.change),
+                evidence.history && x.prior != null ? pct(x.prior) : "",
+                evidence.risk ? pct(x.draw) : "",
+                ...(evidence.news || [])
+                  .filter((t) => t[1] === x.s)
+                  .map((t) => t[2]),
+              ].join(" "),
+            ),
+        )
       )
         return {
           summary: a.summary.slice(0, 600),
@@ -423,14 +479,18 @@ const Brief = (() => {
       localStorage.setItem(storage, JSON.stringify(next));
       book = next;
     };
-    return navigator.locks ? navigator.locks.request(storage, commit) : commit();
+    return navigator.locks
+      ? navigator.locks.request(storage, commit)
+      : commit();
   }
   function download(snapshot) {
     const a = document.createElement("a");
     a.download = "MarketLens-" + snapshot.id + ".md";
-    a.href = URL.createObjectURL(new Blob([markdown(snapshot)], {
-      type: "text/markdown;charset=utf-8",
-    }));
+    a.href = URL.createObjectURL(
+      new Blob([markdown(snapshot)], {
+        type: "text/markdown;charset=utf-8",
+      }),
+    );
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
@@ -455,29 +515,38 @@ const Brief = (() => {
       const old = rows.find((x) => x.id === r.id);
       const victim = !old && rows.length >= 52 ? last(rows) : null;
       const warning = victim
-        ? '<p class="down">归档已满。将移除 ' + esc(label(victim)) +
+        ? '<p class="down">归档已满。将移除 ' +
+          esc(label(victim)) +
           (victim.note ? "（含笔记）" : "（无笔记）") +
           '。<a href="#" id="exportOld">先导出该期 Markdown</a></p>' +
           '<label><input type="checkbox" required> 确认移除该期并保存</label>'
         : "";
       form(
         "保存复盘",
-        warning + '<label>可选笔记 · 本地 AI 可回顾此前的笔记<textarea name="note" maxlength="600">' +
-          esc(old?.note || "") + "</textarea></label>",
-        ({ note }) => editBook((latest) => {
-          const entry = latest.find((x) => x.id === r.id);
-          const drop = !entry && latest.length >= 52 ? last(latest) : null;
-          if (!same(entry, old) || !same(drop, victim))
-            throw Error("其他标签页已更改归档。请复制当前草稿，关闭后重新打开保存窗口核对。");
-          return [{ ...withAnswer(r), note },
-            ...latest.filter((x) => x.id !== r.id && x !== drop)];
-        }),
+        warning +
+          '<label>可选笔记 · 本地 AI 可回顾此前的笔记<textarea name="note" maxlength="600">' +
+          esc(old?.note || "") +
+          "</textarea></label>",
+        ({ note }) =>
+          editBook((latest) => {
+            const entry = latest.find((x) => x.id === r.id);
+            const drop = !entry && latest.length >= 52 ? last(latest) : null;
+            if (!same(entry, old) || !same(drop, victim))
+              throw Error(
+                "其他标签页已更改归档。请复制当前草稿，关闭后重新打开保存窗口核对。",
+              );
+            return [
+              { ...withAnswer(r), note },
+              ...latest.filter((x) => x.id !== r.id && x !== drop),
+            ];
+          }),
         old ? "更新本期快照" : "保存",
       );
-      if (victim) $("#exportOld").onclick = (event) => {
-        event.preventDefault();
-        download(victim);
-      };
+      if (victim)
+        $("#exportOld").onclick = (event) => {
+          event.preventDefault();
+          download(victim);
+        };
       return;
     }
     if (s === "delete") {
@@ -485,7 +554,12 @@ const Brief = (() => {
       if (!confirm("删除这份简报和笔记？")) return;
       try {
         await editBook((latest) => {
-          if (!same(latest.find((x) => x.id === target.id), target))
+          if (
+            !same(
+              latest.find((x) => x.id === target.id),
+              target,
+            )
+          )
             throw Error("归档已变更，请刷新后核对");
           return latest.filter((x) => x.id !== target.id);
         });

@@ -49,7 +49,11 @@ const Desk = (() => {
       : "—";
   function health() {
     return (
-      '<div class="healthList">' +
+      "<small>交易所当地时间 · 美股 " +
+      Policy.calendar("US") +
+      " · 沪深 " +
+      Policy.calendar("CN") +
+      '</small><div class="healthList">' +
       tickers()
         .map((s) => {
           const m = Market.get(s),
@@ -157,7 +161,14 @@ const Desk = (() => {
       r.impact,
       ...r.items
         .slice(0, 5)
-        .map((x, i) => "新闻 [" + (i + 1) + "] " + x.title.slice(0, 150)),
+        .map(
+          (x, i) =>
+            "新闻 [" +
+            (i + 1) +
+            "] " +
+            x.title.slice(0, 150) +
+            (x.excerpt ? " 正文摘录 " + x.excerpt : " 仅标题"),
+        ),
     ];
     for (const n of recall([r.s], r.date, r.source === "模拟行情"))
       list.push("个人笔记 " + n.day + " " + n.note.slice(0, 180));
@@ -229,11 +240,21 @@ const Desk = (() => {
           !a.refs.every((k) => typeof k === "string" && Object.hasOwn(f, k))
         )
           throw Error();
-        source = "本地 AI · 请核实引用";
-        answer =
-          a.answer.slice(0, 700) +
-          "\n" +
-          [...new Set(a.refs)].map((k) => k + " · " + f[k]).join("\n");
+        if (
+          !Policy.supported(
+            a.answer,
+            a.refs.map((k) => f[k]),
+          )
+        ) {
+          source = "证据不足，已隐藏推断 · 以下为引用原文";
+          answer = [...new Set(a.refs)].map((k) => k + " · " + f[k]).join("\n");
+        } else {
+          source = "本地 AI · 请核实引用";
+          answer =
+            a.answer.slice(0, 700) +
+            "\n" +
+            [...new Set(a.refs)].map((k) => k + " · " + f[k]).join("\n");
+        }
       } catch {
         source = "模型不可用或引用无效，以下为报告摘录";
         answer = Object.values(f).slice(0, 4).join("\n");
